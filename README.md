@@ -1,64 +1,102 @@
 # NIKKE Hosts Studio
 
-在 Windows 上比较《胜利女神：NIKKE》国际服 CDN 节点的连接延迟、TLS 证书和真实下载速度，按域名生成 hosts 推荐清单。**检测引擎与界面全部用 Go + Wails 实现，单个 exe 即可运行，无需额外运行时。**
+Windows 上的《胜利女神：NIKKE》国际服 hosts 加速工作台：自动收集各游戏域名的 CDN 候选节点，逐一检测 TCP 延迟、严格 TLS 证书与真实下载吞吐，生成按域名给出的 hosts 推荐清单，并可一键备份、写入与恢复。
 
-| 深色主题 · 检测台 | 浅色主题 · 检测台 |
-| --- | --- |
-| ![深色主题检测台](docs/screenshots/scan.png) | ![浅色主题检测台](docs/screenshots/light-scan.png) |
+检测引擎与界面全部使用 **Go + Wails** 实现，前端资源内嵌在可执行文件中，单个 `exe` 即可运行，无需安装额外运行时。
 
-> 更多截图 —— 深色：[检测结果与候选明细](docs/screenshots/results.png) · [推荐清单](docs/screenshots/recommend.png) · [备份恢复](docs/screenshots/backups.png) · [高级设置](docs/screenshots/settings.png)
-> 浅色：[检测结果](docs/screenshots/light-results.png) · [推荐清单](docs/screenshots/light-recommend.png) · [备份恢复](docs/screenshots/light-backups.png) · [地址体检](docs/screenshots/light-defaults.png) · [高级设置](docs/screenshots/light-settings.png)
+> 设计来源：本项目基于 [beijie318/nikke-hosts-tool](https://github.com/beijie318/nikke-hosts-tool) 的设计与检测思路，使用 Go + Wails 重写为图形化工作台；版本查询的部分备用数据源与 NKDB 清单格式参考了 [EpinelPS/EpinelPS](https://github.com/EpinelPS/EpinelPS)。详见[设计来源与致谢](#设计来源与致谢)。
 
 ## 功能一览
 
 | 页面 | 能做什么 |
 | --- | --- |
-| **检测台** | 选择 IP 写入模式（自动 / 仅 IPv4 / 仅 IPv6 / 双栈）、检测深度（完整含下载测速 / 快速）与域名，实时查看雷达进度和引擎日志；结果按**服务器**归组——同一个 IP 只出现一次，下面列出它服务的所有域名，点击域名可展开候选明细（延迟、证书、单线程与四线程速度） |
-| **推荐清单** | 按服务器分组核对上次生成的 hosts 清单，逐域名对比当前 hosts（已一致 / 需更新 / 未写入 + 当前旧 IP），一键写入并查看写入日志 |
-| **当前 hosts** | 按服务器分组查看生效中的 NIKKE 记录、IPv4 / IPv6 数量、与推荐清单的差异，以及 hosts 原始行 |
-| **备份恢复** | 每次写入前自动备份整个 hosts；按时间线选择备份恢复，附带 apply-log.txt 操作记录 |
-| **地址体检** | 不依赖游戏日志，逐条检查 hosts 现有记录与内置默认地址的延迟、证书与速度；可把通过检查的缺失项补入 hosts |
-| **高级设置** | 添加 / 测试 / 移除手填 IPv6 候选、探测 IPv6 出口、设置 cloud 测速路径、测试内置 IPv4 / IPv6 DNS、查看本地文件位置 |
+| 检测台 | 查看雷达进度、引擎日志与检测结果，随时开始 / 取消检测。检测完成后引导前往「推荐清单」核对并写入 hosts；结果按**服务器**归组，同一 IP 只出现一次，点击域名可展开全部候选的延迟、证书与测速明细 |
+| 检测设置 | 配置 IP 写入模式（自动 / 仅 IPv4 / 仅 IPv6 / 双栈）、检测深度（完整含下载测速 / 快速）与目标域名；域名按「核心 / 国际服 / 日服 / 北美服 / 韩服 / 东南亚服 / 港澳台服」分组展示，可勾选区服整组选中对应网关域名，也可单独勾选，并查看本次检测计划直接开始检测 |
+| 推荐清单 | 按服务器分组核对最近一次生成的 hosts 清单，逐域名对比当前 hosts（已一致 / 需更新 / 未写入 + 当前旧 IP），确认后一键写入 |
+| 当前 hosts | 查看生效中的 NIKKE 记录、IPv4 / IPv6 数量、与推荐清单的差异以及 hosts 原始行；支持**一键清空**通过本工具写入的 NIKKE 记录（清空前置完整备份、只移除 NIKKE 相关行、完成后刷新 DNS 缓存） |
+| 备份恢复 | 每次写入前自动备份整个 hosts；可先预览历史备份的 hosts 内容与相对当前的变化，再按时间线选择恢复，并附带 `apply-log.txt` 操作记录 |
+| 地址体检 | 不依赖游戏日志，逐条检查 hosts 现有记录与内置默认地址的延迟、证书和速度，可将通过检查的缺失项补入 hosts |
+| 高级设置 | 添加 / 测试 / 移除手填 IPv6 候选、探测 IPv6 出口、设置 cloud 测速路径、测试内置 IPv4 / IPv6 DNS、打开程序数据目录 |
 
-界面提供**深色 / 浅色两套主题**（墨黑 + 霓虹绯红 / 暖白 + 绯红），默认「跟随系统」——随 Windows 的浅色或深色模式自动切换；也可以在右上角手动固定为浅色或深色，选择会保存在本地。
+> 启动时会探测本机 IPv6 出口；没有可用的 IPv6 环境时，会自动禁用 IPv6 写入模式、AAAA / IPv6 DNS 检测、IPv6 候选与动态发现、IPv6 诊断与 IPv6 体检，仅使用 IPv4。接入 IPv6 网络后可在「高级设置」点击「重新探测 IPv6 出口」恢复。
 
-## 第一次使用
+界面使用原生 HTML / CSS / ES Modules，无前端构建步骤；提供深色 / 浅色两套主题，默认跟随 Windows 系统偏好，也可在顶栏手动切换。
 
-1. 在 [Releases](https://github.com/sa-yuki/nikke-hosts-studio/releases) 下载 `nikke-hosts-studio.exe`（或完整解压 `nikke-hosts-studio.zip`），放到可写目录双击运行。
-2. 在「检测台」选择 **完整检测**（首次推荐，约 1 分钟；测速会消耗流量，只想检查连接和证书可选快速检测），点击 **开始检测**。
-3. 检测完成后展开结果核对每个域名的推荐 IP；确认无误后点 **写入 hosts**，在 Windows 弹出的「用户账户控制」窗口选择 **是**。
-4. 到「当前 hosts」确认记录生效，重启游戏验证。若登录或下载变差，到「备份恢复」选择修改前的备份还原。
+## 界面预览
 
-> **恢复会替换整个 hosts 文件。** 如果之后还改过其他域名，请先保存这些改动。卸载前先恢复，再删除工具目录和备份。
+以下截图来自浏览器演示模式（模拟数据），展示各页面的真实布局。
 
-## 如何判断结果
+**检测台** — 扫描完成后按服务器归组，同一 IP 只显示一次，展开可见每个域名候选的延迟 / 证书 / 测速明细：
 
-- **证书先过关。** 每个候选都做严格 TLS 校验（信任链、域名、有效期）。延迟低但证书不符或过期的地址不会进入推荐。
-- **下载看吞吐。** 优先用本机日志里的补包分片测速，缺少时从官方清单（`catalog.ndb` 解密）和补包 ranges 中寻找样本。四线程总速度优先，单线程速度次之；样本不属于当前补包时只作参考，最终按延迟 + 证书选择。
-- **动态边缘发现。** `cloud.nikke-kr.com` 通过 CloudFront 探针域名发现当前 IPv4 / IPv6 边缘，其它域名通过 EdgeOne 探针发现 IPv6 候选，全部要通过目标域名的证书校验。
-- **同一服务器集中展示。** 多个域名常共用同一台 CDN 边缘节点（例如三个主域名共享一个 IP、各服网关共享一个 IP）；检测结果、推荐清单与当前 hosts 都按服务器 IP 归组，便于一眼看清“哪台服务器服务哪些域名”。
-- **写入只改清单域名。** 自动备份整个 hosts 文件后，替换 / 清理目标域名的旧记录（含另一地址族的旧行），保留其它域名、注释与对齐；写入后自动 `ipconfig /flushdns` 并复核解析。
+![检测台（浅色）](docs/screenshots/scan.png)
 
-固定 IP 会改变本机访问对应域名的方式。换网络或遇到 CDN 调整后建议重新检测。游戏可能从其他资源域名下载，单个节点测速无法代表整个更新过程。
+同一界面的深色主题：
 
-## 本地文件
+![检测台（深色）](docs/screenshots/scan-dark.png)
 
-数据保存在程序（exe）所在目录，也可以用环境变量 `NIKKE_TOOL_HOME` 指定。移动工具前请连同配置与 backup 一起保留。
+**检测设置** — 写入模式、检测深度与按区服分组的域名勾选：
+
+![检测设置](docs/screenshots/config.png)
+
+**推荐清单** — 按服务器核对生成的 hosts 清单，逐域名显示与当前 hosts 的差异：
+
+![推荐清单](docs/screenshots/recommend.png)
+
+| 当前 hosts | 备份恢复 |
+| --- | --- |
+| ![当前 hosts](docs/screenshots/hosts.png) | ![备份恢复](docs/screenshots/backups.png) |
+
+| 地址体检 | 高级设置 |
+| --- | --- |
+| ![地址体检](docs/screenshots/defaults.png) | ![高级设置](docs/screenshots/settings.png) |
+
+## 检测与推荐逻辑
+
+1. **收集候选**：合并 hosts 现有记录、内置地址、系统解析、公共 DNS（24 台 IPv4 + 21 台 IPv6 并行查询）与 DoH 结果；并通过 CloudFront / EdgeOne 探针域名发现当前动态边缘地址，所有候选都要通过目标域名的证书校验。
+2. **筛选连接**：TCP 443 预检后，对每个地址族最快的若干候选执行严格 TLS 校验（信任链、域名、有效期），区分过期 / 不符 / 不受信 / 超时；IPv4 与 IPv6 使用同一套标准。
+3. **比较下载**：下载域名必须实测吞吐。优先使用本机游戏日志中的补包分片，缺少时结合补包 `ranges` 与官方清单（`catalog.ndb`，NKDB 解密）寻找样本，依次进行 256 KB 粗测、单线程测速与四线程聚合测速；样本不确认属于当前补包时仅作参考。官方清单与测速样本优先通过该域名实测最快的候选地址获取。
+4. **按模式输出**：「自动」为每个域名选一个实测最优地址；「双栈」每个地址族最多选一个；仅 IPv4 / 仅 IPv6 会跳过没有对应地址的域名。
+
+写入 hosts 时遵循四条约束：严格校验证书、下载域名测吞吐、写入前完整备份、切换地址族时清理旧行。写入只改动清单中的域名，保留其它记录、注释与对齐，完成后自动执行 `ipconfig /flushdns` 并复核解析；需要管理员权限时会重新启动自身并弹出 UAC 确认。
+
+## 快速开始
+
+1. 从 [Releases](https://github.com/sa-yuki/nikke-hosts-studio/releases) 下载 `nikke-hosts-studio.exe`（或完整解压 `nikke-hosts-studio.zip`），放到可写目录后运行。系统需要 WebView2 运行时，Windows 10 / 11 一般已自带。
+2. 在「检测设置」中保持默认的「自动」模式与「完整检测」（约 1 分钟；按流量计费的网络可先选「快速检测」），点击「开始检测」。
+3. 核对结果后点击「写入 hosts」，在 Windows 弹出的「用户账户控制」窗口选择「是」。
+4. 到「当前 hosts」确认记录生效，再重启游戏验证。若登录或下载变差，到「备份恢复」还原写入前的备份。
+
+> 恢复会替换整个 hosts 文件。如果之后还改过其它域名，请先保存这些改动。删除程序不会撤销系统改动，请先恢复再卸载。
+
+换网络或遇到 CDN 调整后建议重新检测。固定 IP 只影响本机对相应域名的解析，单个节点测速也不代表整个更新过程。
+
+## 本地数据文件
+
+所有运行数据默认保存在程序所在目录（便携模式），可用环境变量 `NIKKE_TOOL_HOME` 指定。移动程序时请连同数据一起保留。
 
 | 文件 | 用途 |
 | --- | --- |
-| `config.json` | 保存 IP 写入模式；环境变量 `NIKKE_TOOL_IP_MODE` 可覆盖 |
+| `config.json` | 保存 IP 写入模式 |
 | `hosts-recommended.txt` | 最近一次生成的 hosts 推荐清单 |
 | `backup/*.bak` | 每次写入前的完整 hosts 备份 |
-| `apply-log.txt` | 写入、恢复与复核记录 |
+| `apply-log.txt` | 写入、清空、恢复与复核记录 |
 | `ipv6-seeds.txt` | 手填 IPv6 候选（每行 `IP 域名`） |
-| `default-check.txt` | 默认地址体检报告 |
-| `manifest_id.txt` / `catalog.ndb` | 官方清单序号缓存与按需下载的解密源 |
+| `default-check.txt` | 地址体检报告 |
+| `manifest_id.txt` / `catalog.ndb` | 官方清单序号缓存与按需下载的解密清单 |
 | `speed_path.txt` / `speed_path_meta.json` | 手动指定的测速路径及其来源 |
+
+环境变量（一般不需要）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `NIKKE_TOOL_HOME` | 指定数据目录 |
+| `NIKKE_TOOL_HOSTS` | 指定 hosts 文件路径（测试用） |
+| `NIKKE_TOOL_IP_MODE` | 覆盖写入模式：`auto` / `ipv4` / `ipv6` / `both` |
+| `NIKKE_TOOL_MANIFEST_ID` | 强制指定本次查询的官方清单序号 |
 
 ## 从源码构建
 
-需要 Windows、Go 1.23+、[Wails CLI v2](https://wails.io)（`go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0`）和 WebView2 运行时（Windows 10/11 自带）。
+需要 Windows、Go 1.23+、Wails CLI v2 与 WebView2 运行时。
 
 ```powershell
 git clone https://github.com/sa-yuki/nikke-hosts-studio.git
@@ -68,19 +106,46 @@ wails build -platform windows/amd64
 # 产物：build\bin\nikke-hosts-studio.exe
 ```
 
-也可以直接运行 `powershell -ExecutionPolicy Bypass -File .\build.ps1`，脚本会自动跑测试、构建并把 exe / zip / SHA256SUMS 放到 `release\`。
+也可以直接运行打包脚本，它会自动检查 Wails CLI、跑测试并产出发布文件：
 
-界面预览：用任意静态文件服务器打开 `frontend/`（例如 `npx serve frontend` 或 VS Code Live Server），不带 Wails 时会自动进入**演示模式**，用模拟数据驱动全部页面。
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+# 产物：release\nikke-hosts-studio.exe、nikke-hosts-studio.zip、SHA256SUMS.txt
+```
+
+真实网络冒烟测试默认跳过，设置 `NIKKE_LIVE=1` 后运行（会测速，但不会修改系统 hosts）：
+
+```powershell
+$env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
+```
+
+界面预览：用任意静态服务器打开 `frontend/`（例如 `npx serve frontend`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面。
 
 ### 项目结构
 
 ```
-main.go / app.go         Wails 启动入口、绑定方法、提权子进程模式
-internal/engine/         纯 Go 检测引擎（DNS/DoH、TLS、测速、NKDB、扫描、hosts、体检）
-frontend/                原生 HTML/CSS/ES Modules 界面（无构建步骤，内嵌进 exe）
+main.go / app.go         Wails 启动入口、前端绑定方法、--apply / --restore 提权子进程入口
+internal/engine/         纯 Go 检测引擎
+  dns.go                 DNS 报文（UDP / DoH）、并行解析、IPv6 出口探测
+  probe.go               TCP 延迟、严格 TLS 校验、HTTP Range 测速
+  catalog.go / nkdb.go   版本与清单查询、日志扫描、NKDB 解密、测速样本选择
+  discovery.go           CloudFront / EdgeOne 动态边缘发现与缓存
+  scan.go                扫描流程、排名与推荐文件生成
+  hosts.go / hosts_apply.go  hosts 解析、备份、改写、UAC 提权与恢复
+  defaults.go / extras.go    地址体检、状态汇总、IPv6 候选、测速路径
+frontend/                原生 HTML / CSS / ES Modules 界面（内嵌进 exe）
 assets/                  应用图标
 scripts/                 预提交钩子与安装脚本
-docs/                    使用说明、原理、变更记录
 ```
 
-[操作与排错](docs/使用说明.txt) · [检测原理与构建](docs/README.md) · [变更记录](docs/CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+## 设计来源与致谢
+
+本项目的设计基于 [beijie318/nikke-hosts-tool](https://github.com/beijie318/nikke-hosts-tool)（MIT License，Copyright (c) 2026 nikke-hosts-tool contributors）。
+
+原项目以 Python 命令行工具的形式，验证并总结了「严格校验证书、下载域名实测吞吐、写入前完整备份、切换地址族清理旧行」等核心做法，以及证书过期、`cloud.nikke-kr.com` 不可删除、延迟低不等于下载快等多条实测结论。本项目沿用其设计思路，使用 Go + Wails 重写为带界面的桌面工作台，并扩展了双栈 / IPv6、动态边缘发现、区服分组与地址体检等能力。
+
+版本查询与官方清单解析部分参考了 [EpinelPS/EpinelPS](https://github.com/EpinelPS/EpinelPS)（AGPL-3.0，Copyright (c) EpinelPS contributors）：项目从中借鉴了游戏版本备用数据源（`gameconfig.json` 的坐标）与 NKDB 清单的公开文件格式说明。本项目的 NKDB 解析与解密代码使用 Go 标准库独立编写，未复制其源代码；相关实现仅用于读取官方公开清单以挑选测速样本，不构成对 EpinelPS 程序的修改、衍生或分发。EpinelPS 的 AGPL-3.0 仅作用于其自身代码，不传染本项目。
+
+感谢以上项目作者及所有贡献者。
+
+[贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)

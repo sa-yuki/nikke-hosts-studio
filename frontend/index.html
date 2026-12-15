@@ -22,12 +22,15 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div id="app" class="app">
-    <aside class="sidebar" id="sidebar"></aside>
-    <main class="main">
-      <header class="topbar" id="topbar"></header>
-      <section class="view" id="view" tabindex="-1"></section>
-    </main>
+  <div class="shell" id="shell">
+    <header class="titlebar" id="titlebar" aria-label="窗口标题栏"></header>
+    <div id="app" class="app">
+      <aside class="sidebar" id="sidebar"></aside>
+      <main class="main">
+        <header class="topbar" id="topbar"></header>
+        <section class="view" id="view" tabindex="-1"></section>
+      </main>
+    </div>
   </div>
   <div id="overlay-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>

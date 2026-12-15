@@ -373,45 +373,80 @@ func downloadMulti(ip, domain, path string, threads int, bytesEach int64) (*int,
 	return &v, ok
 }
 
-// pathWorks 验证资源路径支持 Range，且返回精确的 1KB 分段。
-func (e *Engine) pathWorks(path, host string) bool {
+// pathWorksIPs 验证资源路径支持 Range，且返回精确的 1KB 分段。
+// preferred 非空时先按给定顺序尝试（最快的地址在前），都失败后再回退到解析出的其它地址。
+func (e *Engine) pathWorksIPs(path, host string, preferred []string) bool {
 	if host == "" {
 		host = "cloud.nikke-kr.com"
 	}
-	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
-		dialer := &net.Dialer{Timeout: 6 * time.Second}
-		raw, err := dialer.Dial("tcp", net.JoinHostPort(ip, "443"))
-		if err != nil {
-			continue
-		}
-		conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
-		_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
-		if err := conn.Handshake(); err != nil {
+	try := func(ips []string) bool {
+		for _, ip := range ips {
+			dialer := &net.Dialer{Timeout: 6 * time.Second}
+			raw, err := dialer.Dial("tcp", net.JoinHostPort(ip, "443"))
+			if err != nil {
+				continue
+			}
+			conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+			_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
+			if err := conn.Handshake(); err != nil {
+				_ = conn.Close()
+				continue
+			}
+			req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=0-1023\r\n"+
+				"User-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host)
+			_, werr := conn.Write([]byte(req))
+			var received int64
+			if werr == nil {
+				received, _ = readHTTPRange(conn, 0, 1024, 6*time.Second)
+			}
 			_ = conn.Close()
-			continue
+			if received == 1024 {
+				return true
+			}
 		}
-		req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=0-1023\r\n"+
-			"User-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host)
-		_, werr := conn.Write([]byte(req))
-		var received int64
-		if werr == nil {
-			received, _ = readHTTPRange(conn, 0, 1024, 6*time.Second)
-		}
-		_ = conn.Close()
-		if received == 1024 {
-			return true
+		return false
+	}
+	if try(preferred) {
+		return true
+	}
+	extra := []string{}
+	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
+		if !containsString(preferred, ip) {
+			extra = append(extra, ip)
 		}
 	}
-	return false
+	return try(extra)
+}
+
+// pathWorks 验证资源路径支持 Range，且返回精确的 1KB 分段。
+func (e *Engine) pathWorks(path, host string) bool {
+	return e.pathWorksIPs(path, host, nil)
+}
+
+// downloadHostIPs 在 host 的地址里找一个能下载的；preferred 非空时先按给定顺序尝试
+// （最快的地址在前），都失败后再回退到解析出的其它地址。
+func (e *Engine) downloadHostIPs(host, path string, preferred []string) (string, *int) {
+	try := func(ips []string) (string, *int) {
+		for _, ip := range ips {
+			if kbps := downloadOnce(ip, host, path, SpeedBytes); kbps != nil {
+				return ip, kbps
+			}
+		}
+		return "", nil
+	}
+	if ip, kbps := try(preferred); kbps != nil {
+		return ip, kbps
+	}
+	extra := []string{}
+	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
+		if !containsString(preferred, ip) {
+			extra = append(extra, ip)
+		}
+	}
+	return try(extra)
 }
 
 // downloadHost 在 host 解析出的所有地址里找一个能下载的（IPv4 优先）。
 func (e *Engine) downloadHost(host, path string) (string, *int) {
-	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
-		// 下载路径必须能通过证书校验；这里仍按原逻辑直接尝试 Range 下载。
-		if kbps := downloadOnce(ip, host, path, SpeedBytes); kbps != nil {
-			return ip, kbps
-		}
-	}
-	return "", nil
+	return e.downloadHostIPs(host, path, nil)
 }

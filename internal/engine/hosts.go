@@ -3,6 +3,7 @@ package engine
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -109,7 +110,30 @@ func splitHostsLines(text string) []string {
 	return lines
 }
 
-// WriteHostsFile 先写同目录临时文件再改名替换，避免写一半崩溃把 hosts 截断。
+// writeFileInPlace 直接打开目标文件覆盖写入。用于目标文件 ACL 允许修改内容、
+// 但拒绝删除/改名（如 hosts 被安全软件保护或 ACL 限制 DELETE）的情况。
+func writeFileInPlace(path string, data []byte) error {
+	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o200 == 0 {
+		// 去掉只读属性，写入后恢复。
+		_ = os.Chmod(path, st.Mode().Perm()|0o200)
+		defer func() { _ = os.Chmod(path, st.Mode().Perm()) }()
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}
+
+// WriteHostsFile 先写同目录临时文件再改名替换，避免写一半崩溃把 hosts 截断；
+// 若改名被系统拒绝（常见于 hosts 的 ACL 或安全软件拦截），退回原地覆盖写入。
 func WriteHostsFile(path string, lines []string, bom bool) error {
 	text := strings.Join(lines, "\r\n")
 	text = strings.TrimRight(text, "\r\n") + "\r\n"
@@ -120,7 +144,8 @@ func WriteHostsFile(path string, lines []string, bom bool) error {
 	tmp := path + ".tmp-" + strconv.Itoa(os.Getpid())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
-		return err
+		// 目录不允许创建临时文件时直接原地写入。
+		return writeFileInPlace(path, data)
 	}
 	_, werr := f.Write(data)
 	if werr == nil {
@@ -135,8 +160,13 @@ func WriteHostsFile(path string, lines []string, bom bool) error {
 	}
 	if werr != nil {
 		_ = os.Remove(tmp)
+		if inPlaceErr := writeFileInPlace(path, data); inPlaceErr == nil {
+			return nil
+		} else {
+			return fmt.Errorf("替换失败(%v)，原地写入也失败(%v)", werr, inPlaceErr)
+		}
 	}
-	return werr
+	return nil
 }
 
 // hostsIPs 返回 hosts 里当前给该域名写的全局地址（A + AAAA）。
@@ -176,13 +206,9 @@ type HostsEntry struct {
 	Family int    `json:"family"`
 }
 
-// HostsRecords 读取 hosts 中所有包含 nikke 的生效记录。
-func (e *Engine) HostsRecords() []HostsEntry {
+// hostsRecordsFromText 解析 hosts 文本中所有包含 nikke 的生效记录。
+func hostsRecordsFromText(text string) []HostsEntry {
 	out := []HostsEntry{}
-	text, _, err := ReadHostsFile(e.paths.Hosts)
-	if err != nil {
-		return out
-	}
 	for _, line := range splitHostsLines(text) {
 		rec := ParseHostsLine(line)
 		if rec == nil || !IPIsUsable(rec.IP) {
@@ -196,6 +222,15 @@ func (e *Engine) HostsRecords() []HostsEntry {
 		}
 	}
 	return out
+}
+
+// HostsRecords 读取 hosts 中所有包含 nikke 的生效记录。
+func (e *Engine) HostsRecords() []HostsEntry {
+	text, _, err := ReadHostsFile(e.paths.Hosts)
+	if err != nil {
+		return []HostsEntry{}
+	}
+	return hostsRecordsFromText(text)
 }
 
 // HostsRawLines 返回 hosts 中包含 nikke 的原始文本行。

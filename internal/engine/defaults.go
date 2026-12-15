@@ -88,8 +88,20 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	defer done()
 
 	targets := e.loadDefaultTargets()
+	skippedV6 := 0
+	if !e.ipv6EgressOK() {
+		kept := make([]defaultTarget, 0, len(targets))
+		for _, t := range targets {
+			if IPVersion(t.IP) == 6 {
+				skippedV6++
+				continue
+			}
+			kept = append(kept, t)
+		}
+		targets = kept
+	}
 	if len(targets) == 0 {
-		return nil, errors.New("没有可测的目标")
+		return nil, errors.New("没有可测的目标（IPv6 相关检测已自动禁用）")
 	}
 	speedPath := ""
 	hasDownload := false
@@ -121,6 +133,9 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	}
 	if nBuiltin > 0 {
 		e.logf("其中 %d 条用的是内置默认地址（hosts 里没有）", nBuiltin)
+	}
+	if skippedV6 > 0 {
+		e.logf("本机没有可用的 IPv6 出口，已跳过 %d 条 IPv6 记录", skippedV6)
 	}
 	e.logf("%-28s %-22s %6s %7s %7s %12s", "域名", "IP", "来源", "延迟", "证书", "下载速度")
 
@@ -190,12 +205,12 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	}
 	e.logf("")
 	e.logf("结论：可用 %d 条，证书有问题 %d 条，连不上 %d 条，取证书超时 %d 条", res.OK, res.Bad, res.Dead, res.Timeout)
-	if res.Bad > 0 || res.Dead > 0 {
-		res.Advice = "跑一次完整检测重新生成并写入，这些记录该换了。"
+	if res.Bad > 0 || res.Dead > 0 || res.Timeout > 0 {
+		res.Advice = "现有记录有异常：请到「检测台」重新检测生成推荐清单，再到「推荐清单」核对并写入 hosts。"
 	} else if len(res.Missing) == 0 {
 		res.Advice = "这套默认地址目前都正常。"
 	} else {
-		res.Advice = fmt.Sprintf("其中 %d 条 hosts 里没有（用内置默认测的），可以写入 hosts 后长期生效。", len(res.Missing))
+		res.Advice = fmt.Sprintf("其中 %d 条 hosts 里没有（用内置默认测的），到「推荐清单」核对并写入 hosts 后长期生效。", len(res.Missing))
 	}
 	e.logf("%s", res.Advice)
 

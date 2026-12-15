@@ -2,24 +2,24 @@
 // 用一份逼真的模拟数据驱动界面，方便预览设计与离线体验。
 
 const DOMAINS = [
-  ['nikke-jp.com', '主域名', false],
-  ['nikke-kr.com', '主域名', false],
-  ['nikke-en.com', '主域名', false],
-  ['cloud.nikke-kr.com', '资源下载', true],
-  ['cos-dev.nikke-kr.com', '资源下载', true],
-  ['jp-lobby.nikke-kr.com', '日服网关', false],
-  ['jp-match.nikke-kr.com', '日服网关', false],
-  ['kr-lobby.nikke-kr.com', '韩服网关', false],
-  ['kr-match.nikke-kr.com', '韩服网关', false],
-  ['global-lobby.nikke-kr.com', '国际服网关', false],
-  ['global-match.nikke-kr.com', '国际服网关', false],
-  ['sea-lobby.nikke-kr.com', '东南亚网关', false],
-  ['sea-match.nikke-kr.com', '东南亚网关', false],
-  ['hmt-lobby.nikke-kr.com', '港澳台网关', false],
-  ['hmt-match.nikke-kr.com', '港澳台网关', false],
-  ['us-lobby.nikke-kr.com', '北美网关', false],
-  ['us-match.nikke-kr.com', '北美网关', false],
-].map(([domain, role, needSpeed]) => ({ domain, role, needSpeed }));
+  ['nikke-jp.com', '主域名', 'core', false],
+  ['nikke-kr.com', '主域名', 'core', false],
+  ['nikke-en.com', '主域名', 'core', false],
+  ['cloud.nikke-kr.com', '资源下载', 'core', true],
+  ['cos-dev.nikke-kr.com', '资源下载', 'core', true],
+  ['global-lobby.nikke-kr.com', '国际服网关', 'global', false],
+  ['global-match.nikke-kr.com', '国际服网关', 'global', false],
+  ['jp-lobby.nikke-kr.com', '日服网关', 'jp', false],
+  ['jp-match.nikke-kr.com', '日服网关', 'jp', false],
+  ['us-lobby.nikke-kr.com', '北美网关', 'us', false],
+  ['us-match.nikke-kr.com', '北美网关', 'us', false],
+  ['kr-lobby.nikke-kr.com', '韩服网关', 'kr', false],
+  ['kr-match.nikke-kr.com', '韩服网关', 'kr', false],
+  ['sea-lobby.nikke-kr.com', '东南亚网关', 'sea', false],
+  ['sea-match.nikke-kr.com', '东南亚网关', 'sea', false],
+  ['hmt-lobby.nikke-kr.com', '港澳台网关', 'hmt', false],
+  ['hmt-match.nikke-kr.com', '港澳台网关', 'hmt', false],
+].map(([domain, role, group, needSpeed]) => ({ domain, role, group, needSpeed }));
 
 const BASE = 'C:\\Tools\\nikke-hosts-studio';
 
@@ -50,7 +50,8 @@ function pickIPs(domain, needSpeed) {
 
 function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
   const r = rng(hash(domain) + seedOffset);
-  const ips = pickIPs(domain, needSpeed);
+  const ips = pickIPs(domain, needSpeed).filter((ip) => demo.ipv6Available || !ip.includes(':'));
+  if (!ips.length) ips.push('43.174.12.42');
   const rows = ips.map((ip, i) => {
     const family = ip.includes(':') ? 6 : 4;
     const ms = i === 0 ? 22 + Math.floor(r() * 14) : 58 + Math.floor(r() * (family === 6 ? 120 : 95));
@@ -118,11 +119,80 @@ function buildEntries(mode) {
   return out;
 }
 
+const HOSTS_HEADER = [
+  '# Copyright (c) 1993-2009 Microsoft Corp.',
+  '#',
+  '# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.',
+  '#',
+  '# 本文件由 NIKKE Hosts Studio 在写入 hosts 前自动备份',
+];
+
+const HOSTS_TAIL = [
+  '',
+  '# ---- 其它本地记录 ----',
+  '192.168.1.10    nas.local # 家庭 NAS',
+  '10.0.0.2        printer.lan',
+];
+
+function buildHostsText(nikkeLines) {
+  return [
+    ...HOSTS_HEADER,
+    '',
+    '127.0.0.1       localhost',
+    '::1             localhost',
+    '',
+    '# ---- NIKKE Hosts Studio ----',
+    ...nikkeLines,
+    ...HOSTS_TAIL,
+  ].join('\r\n') + '\r\n';
+}
+
+const DEMO_BACKUP_HOSTS = {
+  'hosts-20261215-114203-004512.bak': buildHostsText([
+    '43.174.12.42   nikke-jp.com # UHE',
+    '43.174.12.42   nikke-kr.com # UHE',
+    '43.174.12.42   nikke-en.com # UHE',
+    '13.249.231.3   cloud.nikke-kr.com #UHE_',
+    '43.174.196.205 cos-dev.nikke-kr.com #UHE_',
+    '43.174.250.69  jp-lobby.nikke-kr.com',
+    '43.174.250.69  jp-match.nikke-kr.com kr-lobby.nikke-kr.com kr-match.nikke-kr.com',
+    '43.174.250.69  global-lobby.nikke-kr.com global-match.nikke-kr.com',
+    '43.174.250.69  sea-lobby.nikke-kr.com sea-match.nikke-kr.com',
+    '240d:c010:81:2:2c00::3c hmt-lobby.nikke-kr.com',
+    '240d:c010:81:2:2c00::3c hmt-match.nikke-kr.com',
+  ]),
+  'hosts-20261214-221015-118203.bak': buildHostsText([
+    '43.174.12.42   nikke-jp.com # UHE',
+    '43.174.12.42   nikke-kr.com # UHE',
+    '43.174.12.42   nikke-en.com # UHE',
+    '18.65.214.31   cloud.nikke-kr.com #UHE_',
+    '43.174.196.205 cos-dev.nikke-kr.com #UHE_',
+    '43.152.186.163 jp-lobby.nikke-kr.com',
+    '43.174.250.69  jp-match.nikke-kr.com kr-lobby.nikke-kr.com kr-match.nikke-kr.com',
+    '43.174.250.69  global-lobby.nikke-kr.com global-match.nikke-kr.com',
+    '43.152.182.96  sea-lobby.nikke-kr.com sea-match.nikke-kr.com',
+    '43.174.196.205 us-lobby.nikke-kr.com',
+  ]),
+  'hosts-20261213-193301-774021.bak': buildHostsText([
+    '43.174.12.42   nikke-jp.com # UHE',
+    '43.174.12.42   nikke-kr.com # UHE',
+    '43.174.12.42   nikke-en.com # UHE',
+    '108.156.144.16 cloud.nikke-kr.com #UHE_',
+    '43.174.196.205 cos-dev.nikke-kr.com #UHE_',
+    '43.152.186.163 jp-lobby.nikke-kr.com',
+    '43.174.250.69  jp-match.nikke-kr.com kr-lobby.nikke-kr.com kr-match.nikke-kr.com',
+    '43.174.250.69  global-lobby.nikke-kr.com global-match.nikke-kr.com',
+    '43.174.250.69  sea-lobby.nikke-kr.com sea-match.nikke-kr.com',
+    '43.174.250.69  hmt-lobby.nikke-kr.com',
+  ]),
+};
+
 const demo = {
   mode: 'auto',
   listeners: new Map(),
   cancelled: false,
   busy: false,
+  ipv6Available: new URLSearchParams(location.search).get('ipv6') !== '0',
   v6Seeds: [{ domain: 'nikke-jp.com', ip: '2408:8710:1040:2::9', builtin: false }],
   speedPath: '',
   speedMeta: { path: '/prdenv/154-b81bacd0d4/StandaloneWindows64/pck/core/154.8.b19/chunk/e96082245d6be914db81c23967d2fdbf.pak', version: '154.8.6', source: 'official', time: 1797300000 },
@@ -320,7 +390,7 @@ function demoState() {
   const current = demo.current;
   const hasRec = !!demo.entries;
   return {
-    version: '0.3.2-demo', isAdmin: false, hostsExists: true,
+    version: '1.0.0-demo', isAdmin: false, hostsExists: true,
     mode: demo.mode,
     modeLabel: { auto: '自动（每个域名在 IPv4 / IPv6 里选实测最优）', ipv4: '仅 IPv4', ipv6: '仅 IPv6', both: '双栈（同时写 A 和 AAAA 两行）' }[demo.mode],
     domains: DOMAINS,
@@ -331,6 +401,7 @@ function demoState() {
     speedCache: demo.speedPath, speedMeta: demo.speedMeta,
     applyLogTail: demo.applyLogTail,
     dnsIPv4Count: 24, dnsIPv6Count: 21, dohCount: 1,
+    ipv6Available: demo.ipv6Available,
     paths: {
       base: BASE, hosts: 'C:\\Windows\\System32\\drivers\\etc\\hosts', backupDir: BASE + '\\backup',
       recommended: BASE + '\\hosts-recommended.txt', configFile: BASE + '\\config.json',
@@ -342,6 +413,55 @@ function demoState() {
 
 let actionLog = [];
 
+function parseBackupText(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const records = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const body = line.split('#')[0];
+    const m = body.match(/^(\s*)(\S+)(\s+)(.+?)\s*$/);
+    if (!m) continue;
+    const ip = m[2].replace(/^\[|\]$/g, '');
+    const isV6 = ip.includes(':');
+    const isV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip);
+    if (!isV4 && !isV6) continue;
+    for (const host of m[4].trim().split(/\s+/)) {
+      const domain = host.toLowerCase().replace(/\.$/, '');
+      if (domain.includes('nikke')) records.push({ domain, ip, family: isV6 ? 6 : 4 });
+    }
+  }
+  return { lines, records };
+}
+
+function ipMapOf(records) {
+  const map = new Map();
+  for (const r of records) {
+    if (!map.has(r.domain)) map.set(r.domain, []);
+    const list = map.get(r.domain);
+    if (!list.includes(r.ip)) list.push(r.ip);
+  }
+  for (const list of map.values()) list.sort();
+  return map;
+}
+
+function diffRecords(beforeRecords, afterRecords) {
+  const before = ipMapOf(beforeRecords);
+  const after = ipMapOf(afterRecords);
+  const diff = { added: [], removed: [], changed: [], same: [] };
+  const domains = [...new Set([...before.keys(), ...after.keys()])].sort();
+  for (const d of domains) {
+    const b = before.get(d) || [];
+    const a = after.get(d) || [];
+    if (!b.length) diff.added.push({ domain: d, before: [], after: a });
+    else if (!a.length) diff.removed.push({ domain: d, before: b, after: [] });
+    else if (b.length === a.length && b.every((x, i) => x === a[i])) diff.same.push(d);
+    else diff.changed.push({ domain: d, before: b, after: a });
+  }
+  return diff;
+}
+
 export function createDemoApi() {
   return {
     getState: async () => demoState(),
@@ -350,6 +470,7 @@ export function createDemoApi() {
     saveMode: async (mode) => { demo.mode = mode; demo.entries = null; },
     apply: async (entries) => {
       actionLog = [];
+      const snapshot = buildHostsText(demo.rawHostsLines);
       const log = (s) => actionLog.push(s);
       log(`=== ${new Date().toLocaleString('zh-CN')} ===`);
       log(`已备份: ${BASE}\\backup\\hosts-${Date.now()}.bak`);
@@ -374,7 +495,7 @@ export function createDemoApi() {
       for (const c of demo.current) if (!desired.has(c.domain)) next.push(c);
       if (!changed.length && !added.length) {
         log('没有需要修改的条目（当前 hosts 已与推荐一致）');
-        return { ok: true, cancelled: false, message: '当前 hosts 已与推荐一致，无需修改', log };
+        return { ok: true, cancelled: false, message: '当前 hosts 已与推荐一致，无需修改', log: actionLog };
       }
       log(`完成：替换 ${changed.length} 条，删除 ${dropped.length} 条，新增 ${added.length} 条，规范 0 条`);
       for (const [d, o, n] of changed) log(`  改 ${d.padEnd(28)} ${o} -> ${n}`);
@@ -385,15 +506,52 @@ export function createDemoApi() {
       demo.current = next;
       demo.rawHostsLines = next.map((c) => `${c.ip} ${c.domain} #UHE_`);
       demo.applyLogTail = [...demo.applyLogTail, ...actionLog.slice(1, 6)];
-      demo.backups = [{ name: `hosts-${Date.now()}.bak`, path: '', time: new Date().toLocaleString('zh-CN'), size: 2841, modTime: Date.now() }, ...demo.backups];
-      return { ok: true, cancelled: false, message: '请核对写入日志和当前记录', log };
+      demo.backups = [{ name: `hosts-${Date.now()}.bak`, path: '', time: new Date().toLocaleString('zh-CN'), size: 2841, modTime: Date.now(), content: snapshot }, ...demo.backups];
+      return { ok: true, cancelled: false, message: '请核对写入日志和当前记录', log: actionLog };
+    },
+    previewBackup: async (name) => {
+      const b = demo.backups.find((x) => x.name === name);
+      if (!b) throw new Error('备份不存在，请刷新');
+      const text = b.content || DEMO_BACKUP_HOSTS[name] || buildHostsText(demo.rawHostsLines);
+      const parsed = parseBackupText(text);
+      return {
+        ...b,
+        lines: parsed.lines,
+        totalLines: parsed.lines.length,
+        records: parsed.records,
+        truncated: false,
+        diff: diffRecords(demo.current, parsed.records),
+      };
     },
     restore: async (name) => {
       const b = demo.backups.find((x) => x.name === name);
       if (!b) throw new Error('备份不存在，请刷新');
+      const text = b.content || DEMO_BACKUP_HOSTS[name] || buildHostsText(demo.rawHostsLines);
+      const parsed = parseBackupText(text);
+      demo.current = parsed.records;
+      demo.rawHostsLines = parsed.lines.filter((l) => /nikke/i.test(l));
       const log = [`=== ${new Date().toLocaleString('zh-CN')} ===`, `已恢复: ${BASE}\\backup\\${name}`, '已刷新 DNS 缓存'];
       demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1)];
       return { ok: true, cancelled: false, message: '已用该备份替换整个 hosts 文件，并刷新 DNS 缓存', log };
+    },
+    clearHosts: async () => {
+      if (!demo.current.length) {
+        return { ok: true, cancelled: false, message: 'hosts 中没有需要清空的 NIKKE 配置', log: ['hosts 中没有 NIKKE 相关记录，未做任何修改'] };
+      }
+      const snapshot = buildHostsText(demo.rawHostsLines);
+      const log = [`=== ${new Date().toLocaleString('zh-CN')} ===`];
+      const bakName = `hosts-${Date.now()}.bak`;
+      log.push(`已备份: ${BASE}\\backup\\${bakName}`);
+      const removed = demo.current.map((c) => ({ ...c }));
+      const domains = new Set(removed.map((r) => r.domain));
+      log.push(`完成：清空 NIKKE 记录 ${removed.length} 条（涉及 ${domains.size} 个域名），其它记录保持不变`);
+      for (const r of removed) log.push(`  删 ${r.domain.padEnd(28)} ${r.ip}`);
+      log.push('已刷新 DNS 缓存');
+      demo.current = [];
+      demo.rawHostsLines = (demo.rawHostsLines || []).filter((l) => !/nikke/i.test(l));
+      demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1, 6)];
+      demo.backups = [{ name: bakName, path: '', time: new Date().toLocaleString('zh-CN'), size: snapshot.length, modTime: Date.now(), content: snapshot }, ...demo.backups];
+      return { ok: true, cancelled: false, message: `已清空 ${removed.length} 条 NIKKE 配置并刷新 DNS 缓存`, log };
     },
     applyMapping: async (entries) => {
       const log = [`=== ${new Date().toLocaleString('zh-CN')} ===`, `已备份: ${BASE}\\backup\\hosts-${Date.now()}.bak`];
@@ -439,7 +597,7 @@ export function createDemoApi() {
       }
       recLog('');
       recLog('结论：可用 ' + rows.filter((r) => r.certState === 'ok').length + ' 条，异常 1 条，连不上 1 条，取证书超时 0 条');
-      recLog('建议：跑一次完整检测重新生成并写入，这些记录该换了。');
+      recLog('建议：到「检测台」重新检测生成推荐清单，再到「推荐清单」核对并写入 hosts，这些记录该换了。');
       const ok = rows.filter((r) => r.certState === 'ok').length;
       const bad = rows.filter((r) => ['invalid', 'mismatch', 'fail'].includes(r.certState)).length;
       const dead = rows.filter((r) => r.certState === 'dead').length;
@@ -449,7 +607,9 @@ export function createDemoApi() {
       return {
         rows, ok, bad, dead, timeout, missing, speedPath: demo.speedMeta.path,
         summary: `可用 ${ok} 条 · 异常 ${bad} 条 · 连不上 ${dead} 条 · 超时 ${timeout} 条`,
-        advice: bad || dead ? '跑一次完整检测重新生成并写入，这些记录该换了。' : (missing.length ? `其中 ${missing.length} 条 hosts 里没有（用内置默认测的），可以写入 hosts 后长期生效。` : '这套默认地址目前都正常。'),
+        advice: bad || dead || timeout
+          ? '现有记录有异常：请到「检测台」重新检测生成推荐清单，再到「推荐清单」核对并写入 hosts。'
+          : (missing.length ? `其中 ${missing.length} 条 hosts 里没有（用内置默认测的），到「推荐清单」核对并写入 hosts 后长期生效。` : '这套默认地址目前都正常。'),
         generatedAt: new Date().toLocaleString('zh-CN'), reportPath: BASE + '\\default-check.txt',
       };
     },
@@ -489,7 +649,7 @@ export function createDemoApi() {
         server: s, ok: i !== 5, ms: 12 + Math.floor(Math.random() * 70), ips: i === 5 ? [] : (family === 6 ? ['2400:3200::1', '2400:3200:baba::1'] : ['223.5.5.5', '223.6.6.6']),
       }));
     },
-    testIPv6Egress: async () => { await sleep(450); return true; },
+    testIPv6Egress: async () => { await sleep(450); return demo.ipv6Available; },
     openDataDir: async () => {},
     on: (event, cb) => {
       if (!demo.listeners.has(event)) demo.listeners.set(event, new Set());

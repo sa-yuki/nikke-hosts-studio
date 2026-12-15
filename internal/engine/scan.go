@@ -110,6 +110,22 @@ func recommendedEntries(results []DomainResult, mode string) []Entry {
 	return entries
 }
 
+// fastestCertIPs 返回证书通过且延迟已知的候选 IP，按延迟从低到高排序。
+func fastestCertIPs(rows []*CandidateRow) []string {
+	good := []*CandidateRow{}
+	for _, r := range rows {
+		if r.Cert == "ok" && r.MS != nil {
+			good = append(good, r)
+		}
+	}
+	sort.SliceStable(good, func(i, j int) bool { return msOf(good[i]) < msOf(good[j]) })
+	ips := make([]string, 0, len(good))
+	for _, r := range good {
+		ips = append(ips, r.IP)
+	}
+	return ips
+}
+
 // speedPrecheckRows 下载粗测候选：每个地址族各取延迟最低的几条，再补已知种子。
 func speedPrecheckRows(rows []*CandidateRow, seedIPs map[string]bool) []*CandidateRow {
 	out := []*CandidateRow{}
@@ -275,6 +291,9 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 	if len(domains) == 0 || len(domains) != len(selected) {
 		return nil, errors.New("请选择有效的域名")
 	}
+	v6OK := e.ipv6EgressOK()
+	requestedMode := mode
+	mode = normalizeIPMode(mode, v6OK)
 	if !e.saveIPMode(mode) {
 		return nil, errors.New("无法保存 IP 模式，请检查目录权限")
 	}
@@ -286,30 +305,19 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		StartedAt: start.Format("2006-01-02 15:04:05"),
 		Entries:   []Entry{}, Skipped: []string{}, Results: []DomainResult{},
 	}
-	total := len(domains)
-
-	// ---- 1. 选择测速目标 ----
-	var target *SpeedTarget
-	var asset *AssetInfo
-	needSpeed := false
-	for _, d := range domains {
-		if d.NeedSpd {
-			needSpeed = true
+	if !v6OK {
+		e.logf("本机没有可用的 IPv6 出口，已自动禁用 IPv6 相关检测（仅使用 IPv4）")
+		if mode != requestedMode {
+			e.logf("模式「%s」需要 IPv6，已自动改为「%s」", IPModeLabels[requestedMode], IPModeLabels[mode])
 		}
 	}
-	if req.Speed && needSpeed {
-		e.emitProgress("target", "", 0, total, 3, "正在定位游戏补速样本…")
-		target, asset = e.pickSpeedTarget()
-		res.Target, res.AssetInfo = target, asset
-		e.emit("engine:target", map[string]any{"target": target, "assetInfo": asset})
-	}
-	if ctx.Err() != nil {
-		return nil, errors.New("检测已取消")
-	}
+	total := len(domains)
 
-	// ---- 2. 并行准备所有域名的 DNS / 动态发现 ----
-	e.emitProgress("prepare", "", 0, total, 8, fmt.Sprintf("正在解析 %d 个域名的候选地址…", total))
-	e.edgeoneV6Pool()
+	// ---- 1. 并行准备所有域名的 DNS / 动态发现 ----
+	e.emitProgress("prepare", "", 0, total, 3, fmt.Sprintf("正在解析 %d 个域名的候选地址…", total))
+	if v6OK {
+		e.edgeoneV6Pool()
+	}
 	if ctx.Err() != nil {
 		return nil, errors.New("检测已取消")
 	}
@@ -318,11 +326,15 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		domain := domains[i].Domain
 		var p prepInfo
 		p.dns4 = e.resolveIPs(domain, 4)
-		p.dns6 = e.resolveIPs(domain, 6)
+		if v6OK {
+			p.dns6 = e.resolveIPs(domain, 6)
+		}
 		if strings.EqualFold(domain, "cloud.nikke-kr.com") {
-			p.dynV6 = e.discoverCloudfrontV6(domain, 4)
+			if v6OK {
+				p.dynV6 = e.discoverCloudfrontV6(domain, 4)
+			}
 			p.dynV4 = e.discoverCloudfrontV4(domain, 6)
-		} else {
+		} else if v6OK {
 			p.dynV6 = e.discoverEdgeOneV6(domain, 4)
 		}
 		prep[i] = p
@@ -332,7 +344,7 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 	}
 	e.emitProgress("scan", "", 0, total, 20, "候选地址就绪，开始逐域名测速与证书校验")
 
-	// ---- 3. 逐域名检测 ----
+	// ---- 2. 逐域名检测 ----
 	for idx, item := range domains {
 		if ctx.Err() != nil {
 			return nil, errors.New("检测已取消")
@@ -340,30 +352,30 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		domain := item.Domain
 		role := item.Role
 		needSpd := item.NeedSpd
+		isCloud := strings.EqualFold(domain, "cloud.nikke-kr.com")
+		wantCloudSpeed := req.Speed && needSpd && isCloud
 		basePercent := 20
+		endPercent := 20
 		span := 75
 		if total > 0 {
 			basePercent = 20 + span*idx/total
+			endPercent = 20 + span*(idx+1)/total
 		}
+		// 当前域名内部的测速子阶段落在该域名的进度区间中点，保证进度只增不减。
+		speedPercent := basePercent + (endPercent-basePercent)/2
 		e.emitProgress("scan", domain, idx+1, total, basePercent, fmt.Sprintf("正在检测 %s", domain))
 		e.logf("")
 		e.logf("[%d/%d] %s  (%s)", idx+1, total, domain, role)
-
-		var chanTarget *SpeedTarget
-		if req.Speed && needSpd && strings.EqualFold(domain, "cloud.nikke-kr.com") {
-			chanTarget = target
-			if chanTarget == nil {
-				e.logf("      （没有 cloud 大文件路径，按延迟 + 证书选）")
-			}
-		}
 
 		p := prep[idx]
 		systemAll := map[string]bool{}
 		for _, ip := range systemIPs(domain, 4) {
 			systemAll[ip] = true
 		}
-		for _, ip := range systemIPs(domain, 6) {
-			systemAll[ip] = true
+		if v6OK {
+			for _, ip := range systemIPs(domain, 6) {
+				systemAll[ip] = true
+			}
 		}
 		hostsIPList := e.hostsIPs(domain)
 		hostsSet := map[string]bool{}
@@ -371,24 +383,28 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 			hostsSet[ip] = true
 		}
 		familyLabel := "EdgeOne"
-		if strings.EqualFold(domain, "cloud.nikke-kr.com") {
+		if isCloud {
 			familyLabel = "CloudFront"
 		}
 		dynV6 := p.dynV6
-		if len(dynV6) > 0 {
-			e.logf("      动态发现 %d 条 %s IPv6（已过证书校验）", len(dynV6), familyLabel)
-		} else {
-			dynV6 = []string{}
-			for _, x := range BuiltinV6Seeds[domain] {
-				if IPIsUsable(x) {
-					dynV6 = append(dynV6, NormIP(x))
+		if v6OK {
+			if len(dynV6) > 0 {
+				e.logf("      动态发现 %d 条 %s IPv6（已过证书校验）", len(dynV6), familyLabel)
+			} else {
+				dynV6 = []string{}
+				for _, x := range BuiltinV6Seeds[domain] {
+					if IPIsUsable(x) {
+						dynV6 = append(dynV6, NormIP(x))
+					}
+				}
+				if len(dynV6) > 0 {
+					e.logf("      动态发现失败，改用内置 %d 条 %s IPv6", len(dynV6), familyLabel)
+				} else if familyLabel == "EdgeOne" {
+					e.logf("      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测")
 				}
 			}
-			if len(dynV6) > 0 {
-				e.logf("      动态发现失败，改用内置 %d 条 %s IPv6", len(dynV6), familyLabel)
-			} else if familyLabel == "EdgeOne" {
-				e.logf("      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测")
-			}
+		} else {
+			dynV6 = []string{}
 		}
 		dynV4 := p.dynV4
 		if len(dynV4) > 0 {
@@ -406,19 +422,26 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 			}
 		}
 		addRaw(p.dns4, "system_dns")
-		addRaw(p.dns6, "system_dns")
+		if v6OK {
+			addRaw(p.dns6, "system_dns")
+		}
 		for _, ip := range hostsIPList {
 			rawCands = append(rawCands, candSrc{ip, "hosts"})
 		}
 		addRaw(Seeds[domain], "seed")
-		addRaw(e.v6Seeds[domain], "v6seed")
-		addRaw(dynV6, "dynamic_v6")
+		if v6OK {
+			addRaw(e.v6Seeds[domain], "v6seed")
+			addRaw(dynV6, "dynamic_v6")
+		}
 		addRaw(dynV4, "dynamic_v4")
 
 		cands := []string{}
 		sources := map[string][]string{}
 		for _, rc := range rawCands {
 			if !IPIsUsable(rc.ip) {
+				continue
+			}
+			if !v6OK && IPVersion(rc.ip) == 6 {
 				continue
 			}
 			ip := NormIP(rc.ip)
@@ -536,6 +559,23 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 			e.logf("      %-22s %4dms  证书%s%s %s", IPLabel(ip), *ms, cr.Text, marker, cr.Note)
 		}
 
+		// 测速样本获取放在候选地址检测之后：用该域名证书通过且延迟最低的地址
+		// 去拉取官方清单（catalog.ndb）与测速样本，避免走系统 DNS 解析到的慢地址。
+		var chanTarget *SpeedTarget
+		if wantCloudSpeed {
+			e.emitProgress("target", domain, idx+1, total, speedPercent, "正在用最快地址获取测速样本…")
+			target, asset, err := e.pickSpeedTarget(fastestCertIPs(rowPtrs))
+			if err != nil {
+				return nil, err
+			}
+			res.Target, res.AssetInfo = target, asset
+			e.emit("engine:target", map[string]any{"target": target, "assetInfo": asset})
+			chanTarget = target
+			if chanTarget == nil {
+				e.logf("      （没有 cloud 大文件路径，按延迟 + 证书选）")
+			}
+		}
+
 		// 下载测速两段式：256KB 粗测 → 2MB×2 单线程 + 4 线程聚合
 		speedTested := false
 		if chanTarget != nil {
@@ -587,7 +627,7 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 				if ctx.Err() != nil {
 					return nil, errors.New("检测已取消")
 				}
-				e.emitProgress("speed", domain, idx+1, total, basePercent+span/2, fmt.Sprintf("正在测速 %s", IPLabel(row.IP)))
+				e.emitProgress("speed", domain, idx+1, total, speedPercent, fmt.Sprintf("正在测速 %s", IPLabel(row.IP)))
 				kbps, samples := downloadKbps(row.IP, chanTarget.Host, chanTarget.Path)
 				row.Kbps, row.Samples = kbps, samples
 				multi, okThreads := downloadMulti(row.IP, chanTarget.Host, chanTarget.Path, SpeedThreads, SpeedThreadBytes)
@@ -687,11 +727,11 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		res.Results = append(res.Results, info)
 		e.emit("engine:domain", info)
 		if total > 0 {
-			e.emitProgress("scan", domain, idx+1, total, 20+span*(idx+1)/total, fmt.Sprintf("%s 检测完成", domain))
+			e.emitProgress("scan", domain, idx+1, total, endPercent, fmt.Sprintf("%s 检测完成", domain))
 		}
 	}
 
-	// ---- 4. 汇总与推荐清单 ----
+	// ---- 3. 汇总与推荐清单 ----
 	res.Entries = recommendedEntries(res.Results, mode)
 	for i := range res.Results {
 		if len(res.Results[i].Selected) == 0 {

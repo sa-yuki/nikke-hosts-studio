@@ -55,26 +55,29 @@ type State struct {
 	DNSIPv4Count    int          `json:"dnsIPv4Count"`
 	DNSIPv6Count    int          `json:"dnsIPv6Count"`
 	DOHCount        int          `json:"dohCount"`
+	IPv6Available   bool         `json:"ipv6Available"`
 }
 
 // GetState 汇总当前 hosts、推荐清单、备份、候选与配置，供界面整体刷新。
 func (e *Engine) GetState() State {
 	e.reloadV6Seeds()
+	v6OK := e.ipv6EgressOK()
 	st := State{
-		Version:      Version,
-		IsAdmin:      IsAdmin(),
-		Mode:         e.LoadIPMode(),
-		Domains:      Domains,
-		Entries:      e.Recommendations(),
-		Backups:      e.Backups(),
-		SpeedCache:   e.readSpeedCache(),
-		SpeedMeta:    e.readSpeedMeta(),
-		ApplyLogTail: e.TailApplyLog(40),
-		V6Seeds:      []V6SeedItem{},
-		BuiltinV6:    []V6SeedItem{},
-		DNSIPv4Count: len(IPv4DNSServers),
-		DNSIPv6Count: len(IPv6DNSServers),
-		DOHCount:     len(DOHServers),
+		Version:       Version,
+		IsAdmin:       IsAdmin(),
+		Mode:          e.LoadIPMode(),
+		Domains:       Domains,
+		Entries:       e.Recommendations(),
+		Backups:       e.Backups(),
+		SpeedCache:    e.readSpeedCache(),
+		SpeedMeta:     e.readSpeedMeta(),
+		ApplyLogTail:  e.TailApplyLog(40),
+		V6Seeds:       []V6SeedItem{},
+		BuiltinV6:     []V6SeedItem{},
+		DNSIPv4Count:  len(IPv4DNSServers),
+		DNSIPv6Count:  len(IPv6DNSServers),
+		DOHCount:      len(DOHServers),
+		IPv6Available: v6OK,
 	}
 	st.ModeLabel = IPModeLabels[st.Mode]
 	st.Paths = PathInfo{
@@ -142,6 +145,9 @@ type SeedTestResult struct {
 
 // AddV6Seed 校验并追加一条手填 IPv6 候选，然后立即测试延迟与证书。
 func (e *Engine) AddV6Seed(domain, ipRaw string) (*SeedTestResult, error) {
+	if !e.ipv6EgressOK() {
+		return nil, errors.New("本机没有可用的 IPv6 出口，IPv6 相关功能已自动禁用")
+	}
 	domain = normDomain(domain)
 	validDomain := false
 	for _, d := range Domains {

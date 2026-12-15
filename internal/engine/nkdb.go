@@ -137,15 +137,30 @@ func decryptNKDB(data []byte, maxSegments int) ([]byte, *nkdbHeader, error) {
 	return out.Bytes(), h, nil
 }
 
-// NkdbPakNames 从 NKDB 数据里提取资源包名（<32hex>.pak），最多解前 maxSegments 段。
+// NkdbPakNames 从 NKDB 数据里提取资源包名（<32hex>.pak）。
+// 先解前 maxSegments 段；没找到时最多扩大到 64 段再找一次。
 func NkdbPakNames(data []byte, maxSegments int) ([]string, error) {
 	if maxSegments <= 0 {
 		maxSegments = 5
 	}
-	plain, _, err := decryptNKDB(data, maxSegments)
+	plain, header, err := decryptNKDB(data, maxSegments)
 	if err != nil {
 		return nil, err
 	}
+	names := extractPakNames(plain)
+	if len(names) == 0 && header != nil && int(header.segmentCount) > maxSegments {
+		more := maxSegments + 59
+		if more > int(header.segmentCount) {
+			more = int(header.segmentCount)
+		}
+		if plain2, _, err2 := decryptNKDB(data, more); err2 == nil {
+			names = extractPakNames(plain2)
+		}
+	}
+	return names, nil
+}
+
+func extractPakNames(plain []byte) []string {
 	set := map[string]bool{}
 	for _, m := range pakNameRe.FindAll(plain, -1) {
 		set[strings.ToLower(string(m))] = true
@@ -155,7 +170,7 @@ func NkdbPakNames(data []byte, maxSegments int) ([]string, error) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return names, nil
+	return names
 }
 
 // NkdbPakNamesFile 从磁盘上的 NKDB 文件提取 pak 名。

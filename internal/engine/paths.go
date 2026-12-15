@@ -7,7 +7,7 @@ import (
 )
 
 // Version 与前端“关于”页共用。
-const Version = "0.3.2"
+const Version = "1.0.0"
 
 // Paths 汇总程序运行需要的所有本地文件位置。所有状态都落在 Base 目录，
 // 采用“便携目录”约定：数据与程序放在同一目录。

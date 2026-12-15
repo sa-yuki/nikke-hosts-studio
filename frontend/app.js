@@ -11,6 +11,7 @@ const ICONS = {
   archive: '<rect x="3" y="4" width="18" height="5" rx="2"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13.5h4"/>',
   pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
   sliders: '<path d="M4 6h9M19 6h1M4 12h2M12 12h8M4 18h7M17 18h3"/><circle cx="16" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="14" cy="18" r="2.2"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>',
   play: '<path d="M8 5.2v13.6L19 12 8 5.2z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.2M4.5 5.5V9H8M4 13a8 8 0 0 0 14.6 4.2M19.5 18.5V15H16"/>',
@@ -43,6 +44,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
 };
 
 function ico(name, size = 18, cls = '') {
@@ -50,11 +52,53 @@ function ico(name, size = 18, cls = '') {
   return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 }
 
-const LOGO = `<svg class="brand-logo" viewBox="0 0 48 48" aria-hidden="true">
-  <defs><linearGradient id="blg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset=".55" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
-  <path class="logo-bg" d="M24 2.6l18.2 10.5v21.8L24 45.4 5.8 34.9V13.1L24 2.6z" stroke="url(#blg)" stroke-width="1.6"/>
-  <path d="M16.5 32V16l15 16V16" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
+const LOGO = `<img class="brand-logo" src="logo.png" alt="" aria-hidden="true" draggable="false">`;
+
+/* ---------- Win11 风格窗口标题栏（仅 Wails 桌面端启用，浏览器预览隐藏） ---------- */
+const TB_ICONS = {
+  min: '<path d="M3 8.5h10"/>',
+  max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>',
+  restore: '<rect x="3" y="5.5" width="7.5" height="7.5" rx="1.3"/><path d="M5.5 5.5V4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1.5"/>',
+  close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+};
+const tbSvg = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TB_ICONS[name]}</svg>`;
+function winRuntime() {
+  return (typeof window !== 'undefined' && window.runtime) ? window.runtime : null;
+}
+async function syncMaxBtn() {
+  const btn = document.getElementById('tb-max');
+  const rt = winRuntime();
+  if (!btn || !rt?.WindowIsMaximised) return;
+  let maxed = false;
+  try { maxed = await rt.WindowIsMaximised(); } catch (_) { /* ignore */ }
+  btn.innerHTML = tbSvg(maxed ? 'restore' : 'max');
+  btn.title = maxed ? '向下还原' : '最大化';
+  btn.setAttribute('aria-label', maxed ? '向下还原' : '最大化');
+}
+function winToggleMaximise() {
+  winRuntime()?.WindowToggleMaximise?.();
+  setTimeout(syncMaxBtn, 80);
+}
+function renderTitlebar() {
+  if (isDemo) return;
+  document.documentElement.classList.add('is-desktop');
+  const el = document.getElementById('titlebar');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="tb-drag" id="tb-drag">
+      <span class="tb-logo">${LOGO}</span>
+      <span class="tb-title">NIKKE Hosts Studio</span>
+      <span class="tb-sub">国际服 hosts 加速</span>
+    </div>
+    <div class="tb-actions">
+      <button class="tb-btn" data-action="win-min" title="最小化" aria-label="最小化">${tbSvg('min')}</button>
+      <button class="tb-btn" id="tb-max" data-action="win-max" title="最大化" aria-label="最大化">${tbSvg('max')}</button>
+      <button class="tb-btn tb-close" data-action="win-close" title="关闭" aria-label="关闭">${tbSvg('close')}</button>
+    </div>`;
+  el.querySelector('#tb-drag')?.addEventListener('dblclick', winToggleMaximise);
+  window.addEventListener('resize', syncMaxBtn);
+  syncMaxBtn();
+}
 
 /* ============================================================
    Helpers
@@ -98,20 +142,49 @@ function logClass(line) {
    ============================================================ */
 const NAV = [
   { id: 'scan', label: '检测台', sub: '扫描节点并生成推荐', icon: 'target', kicker: 'SCAN CONSOLE', title: '检测台', desc: '解析候选节点 · 校验 TLS 证书 · 实测延迟与下载吞吐' },
+  { id: 'config', label: '检测设置', sub: '写入模式 · 深度 · 域名', icon: 'sliders', kicker: 'SCAN CONFIG', title: '检测设置', desc: '配置 IP 写入模式、检测深度与要探测的域名' },
   { id: 'recommend', label: '推荐清单', sub: '核对并写入 hosts', icon: 'list', kicker: 'RECOMMENDATIONS', title: '推荐清单', desc: '核对上次检测结果，一键写入系统 hosts' },
   { id: 'hosts', label: '当前 hosts', sub: '查看生效中的记录', icon: 'server', kicker: 'LIVE HOSTS', title: '当前 hosts', desc: 'hosts 文件中所有 NIKKE 相关记录与原始行' },
   { id: 'backups', label: '备份恢复', sub: '回滚到修改前', icon: 'archive', kicker: 'BACKUP & RESTORE', title: '备份与恢复', desc: '每次写入前自动备份，可随时恢复整个 hosts' },
   { id: 'defaults', label: '地址体检', sub: '检查默认与现有记录', icon: 'pulse', kicker: 'HEALTH CHECK', title: '默认地址体检', desc: '不依赖游戏日志，逐条检查延迟、证书与下载速度' },
-  { id: 'settings', label: '高级设置', sub: 'IPv6 · 测速 · 诊断', icon: 'sliders', kicker: 'ADVANCED', title: '高级设置', desc: 'IPv6 候选、cloud 测速路径、DNS 诊断与本地文件' },
+  { id: 'settings', label: '高级设置', sub: 'IPv6 · 测速 · 诊断', icon: 'gear', kicker: 'ADVANCED', title: '高级设置', desc: 'IPv6 候选、cloud 测速路径、DNS 诊断与本地文件' },
 ];
 const MODE_DESC = {
-  auto: '每个域名在 IPv4 / IPv6 中只选实测最优的一个地址写入',
+  auto: '每个域名在 IPv4 / IPv6 中只选实测最优的一个地址',
   ipv4: '只使用 IPv4 地址，跳过没有 IPv4 节点的域名',
   ipv6: '只使用 IPv6 地址，需要本机具备 IPv6 出口',
   both: '每个域名同时写入一行 IPv4 与一行 IPv6（Windows 通常优先走 IPv6）',
 };
 const MODE_LABEL = { auto: '自动', ipv4: '仅 IPv4', ipv6: '仅 IPv6', both: '双栈' };
 const CORE_DOMAINS = ['nikke-jp.com', 'nikke-kr.com', 'nikke-en.com', 'cloud.nikke-kr.com', 'cos-dev.nikke-kr.com'];
+const DOMAIN_GROUPS = [
+  { id: 'core', label: '核心', sub: '主域名 · 资源下载' },
+  { id: 'global', label: '国际服', sub: 'global 网关' },
+  { id: 'jp', label: '日服', sub: 'jp 网关' },
+  { id: 'us', label: '北美服', sub: 'us 网关' },
+  { id: 'kr', label: '韩服', sub: 'kr 网关' },
+  { id: 'sea', label: '东南亚服', sub: 'sea 网关' },
+  { id: 'hmt', label: '港澳台服', sub: 'hmt 网关' },
+];
+const GROUP_BY_ROLE = {
+  '主域名': 'core', '资源下载': 'core',
+  '国际服网关': 'global', '日服网关': 'jp', '北美网关': 'us',
+  '韩服网关': 'kr', '东南亚网关': 'sea', '港澳台网关': 'hmt',
+};
+function domainGroupId(d) {
+  if (d.group) return d.group;
+  if (GROUP_BY_ROLE[d.role]) return GROUP_BY_ROLE[d.role];
+  const m = /^(global|jp|us|kr|sea|hmt)-/.exec(d.domain || '');
+  return m ? m[1] : 'core';
+}
+function groupedDomains(domains) {
+  const map = new Map(DOMAIN_GROUPS.map((g) => [g.id, { ...g, domains: [] }]));
+  for (const d of domains || []) {
+    const g = map.get(domainGroupId(d)) || map.get('core');
+    g.domains.push(d);
+  }
+  return [...map.values()].filter((g) => g.domains.length);
+}
 
 /* ---------- theme: auto / light / dark ---------- */
 const THEME_KEY = 'nikke.theme';
@@ -149,6 +222,14 @@ function applyTheme(pref, persist = false) {
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+  // 让原生窗口（无边框时的 DWM 边框/阴影与 WebView 控件主题）跟随应用主题
+  if (!isDemo) {
+    try {
+      const rt = winRuntime();
+      if (resolved === 'dark') rt?.WindowSetDarkTheme?.();
+      else rt?.WindowSetLightTheme?.();
+    } catch (_) { /* ignore */ }
+  }
 }
 function setTheme(pref) {
   if (!THEME_MODES.includes(pref)) return;
@@ -176,12 +257,18 @@ const state = {
   log: [],
   action: null,
   defaults: null, defaultsBusy: false, defaultsProgress: { percent: 0, message: '' },
+  settingsTab: 'ipv6',
   dns: { family: 4, busy: false, results: { 4: null, 6: null } },
   seed: { busy: false, result: null },
   speed: { busy: false, result: null },
   egress: null, egressBusy: false,
   expanded: new Set(),
+  selectedServer: null,
   modalConfirm: null,
+  backupPreview: null,
+  previewTab: 'records',
+  previewSeq: 0,
+  previewBusy: null,
 };
 
 /* ============================================================
@@ -306,13 +393,52 @@ function renderTopbar() {
 }
 
 /* ============================================================
-   Shared components
+   Shared components（统一版式语法：Lead 导语 + Card 内容卡 + Console 日志）
    ============================================================ */
-function consoleHTML(lines, { id = 'log-body', title = 'engine · 实时日志', tall = false, countId = 'log-count', cls = 'bento-w4' } = {}) {
-  const body = lines && lines.length
+
+// 页面导语区：每个页面顶部唯一的「Lead」。
+// tone = 'anchor' 表示渐变操作区（待执行/运行中）；其余为白底状态条（ok / warn / info / bad）。
+function leadHTML({ tone = 'anchor', icon = 'info', kicker = '', title = '', sub = '', meta = '', visual = '', actions = '', foot = '', cls = '' }) {
+  const toneCls = tone === 'anchor' ? 'lead-anchor' : `lead-status ${tone}`;
+  return `<section class="lead ${toneCls}${cls ? ` ${cls}` : ''}">
+    <div class="lead-ico">${ico(icon, 22)}</div>
+    <div class="lead-copy">
+      ${kicker ? `<div class="lead-kicker">${kicker}</div>` : ''}
+      <h2 class="lead-title">${title}</h2>
+      ${sub ? `<p class="lead-sub">${sub}</p>` : ''}
+      ${meta ? `<div class="lead-meta">${meta}</div>` : ''}
+    </div>
+    ${visual ? `<div class="lead-visual">${visual}</div>` : ''}
+    ${actions ? `<div class="lead-actions">${actions}</div>` : ''}
+    ${foot ? `<div class="lead-foot">${foot}</div>` : ''}
+  </section>`;
+}
+
+// 统一的卡片标题栏：图标 + 标题 + 说明 + 右侧操作
+function cardHeadHTML({ icon = '', title = '', sub = '', actions = '' }) {
+  return `<div class="card-head">
+    <div class="card-head-main">
+      ${icon ? `<span class="card-ico">${ico(icon, 16)}</span>` : ''}
+      <div class="card-head-copy">
+        <div class="card-title">${title}</div>
+        ${sub ? `<div class="card-sub">${sub}</div>` : ''}
+      </div>
+    </div>
+    ${actions ? `<div class="card-actions">${actions}</div>` : ''}
+  </div>`;
+}
+
+// 状态条里的数字胶囊：<b>数值</b> 标签
+function leadStatHTML(value, label) {
+  return `<span class="lead-stat"><b>${esc(value)}</b>${esc(label)}</span>`;
+}
+
+function consoleHTML(lines, { id = 'log-body', title = 'engine · 实时日志', countId = 'log-count', cls = '', empty = '' } = {}) {
+  const hasLines = !!(lines && lines.length);
+  const body = hasLines
     ? lines.map((l) => `<span class="log-line ${logClass(l)}">${esc(l) || ' '}</span>`).join('')
-    : '<span class="console-empty">等待任务开始…</span>';
-  return `<section class="console bento-cell ${cls}">
+    : (empty || '<span class="console-empty">等待任务开始…</span>');
+  return `<section class="console ${cls}">
     <div class="console-head">
       <span class="console-dots"><i></i><i></i><i></i></span>
       <span class="console-title">${ico('terminal', 14)} ${esc(title)}</span>
@@ -321,7 +447,7 @@ function consoleHTML(lines, { id = 'log-body', title = 'engine · 实时日志',
         <button class="link-btn" data-action="copy-log" data-target="${id}">${ico('copy', 13)} 复制</button>
       </div>
     </div>
-    <div class="console-body ${tall ? 'tall' : ''}" id="${id}">${body}</div>
+    <div class="console-body${hasLines ? '' : ' is-empty'}" id="${id}">${body}</div>
   </section>`;
 }
 
@@ -329,11 +455,10 @@ function actionCardHTML() {
   const a = state.action;
   if (!a || a.page !== state.page) return '';
   const iconHtml = a.status === 'running' ? '<span class="spinner"></span>' : ico(a.status === 'ok' ? 'checkCircle' : a.status === 'error' ? 'x' : a.status === 'cancelled' ? 'x' : 'alert', 19);
-  return `<div class="action-card bento-cell bento-w4 ${a.status}">
+  return `<div class="action-card card ${a.status}">
     <div class="action-head">
       <div class="action-ico">${iconHtml}</div>
-      <div style="min-width:0"><div class="action-title">${esc(a.title)}</div><div class="action-msg">${esc(a.message || '')}</div></div>
-      <div class="spacer"></div>
+      <div class="action-copy"><div class="action-title">${esc(a.title)}</div><div class="action-msg">${esc(a.message || '')}</div></div>
       ${a.status !== 'running' ? `<button class="icon-btn" data-action="dismiss-action" title="关闭">${ico('x', 15)}</button>` : ''}
     </div>
     ${a.log && a.log.length ? `<div class="action-log">${esc(a.log.join('\n'))}</div>` : ''}
@@ -357,59 +482,217 @@ function radarHTML(active, percent, done) {
    ============================================================ */
 function scanView() {
   const st = state.st;
+  const v6On = st?.ipv6Available !== false;
+  const domains = st?.domains || [];
+  const mode = state.scanReq.mode;
+  const speed = state.scanReq.speed;
+  const scanning = state.scanning;
+  const selected = state.scanReq.domains;
+  const pct = scanning ? Math.round(state.progress.percent || 0) : 0;
+  const done = !!state.scan && !scanning;
+  // 检测完成后切换为「结果视图」：顶部状态条 + 服务器工作台
+  if (done && state.scan) return scanResultView(state.scan);
+
+  const msg = scanning ? (state.progress.message || '准备中…') : '准备就绪：确认检测设置后点击「开始检测」';
+  const configSummary = `${MODE_LABEL[mode]} · ${speed ? '完整检测' : '快速检测'} · ${selected.size}/${domains.length} 个域名`;
+  const runBtn = scanning
+    ? `<button class="btn btn-lg btn-on-anchor is-danger" data-action="cancel">${ico('stop', 16)} 取消检测</button>`
+    : `<button class="btn btn-lg btn-on-anchor" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} 开始检测</button>`;
+
+  const meta = `
+    <span class="lead-chip">${ico('globe', 13)} ${domains.length} 个游戏域名</span>
+    <span class="lead-chip">${ico('shield', 13)} 证书链 · 域名 · 有效期</span>
+    <span class="lead-chip">${ico('zap', 13)} 真实补包分片测速</span>
+    <span class="lead-chip">${ico('layers', 13)} ${v6On ? 'IPv4 / IPv6 双栈' : 'IPv4 · IPv6 已禁用'}</span>
+    <span class="lead-config">${ico('sliders', 13)} 当前设置：<b>${esc(configSummary)}</b>
+      <button class="lead-link" data-action="nav" data-page="config">修改检测设置 ${ico('arrowRight', 12)}</button>
+    </span>`;
+
+  const visual = `${radarHTML(scanning, state.progress.percent, done)}
+    <span class="lead-visual-note">${ico(scanning ? 'wifi' : 'checkCircle', 13)} ${scanning ? '正在并行探测节点…' : '等待开始检测'}</span>`;
+
+  const foot = `${runBtn}
+    <div class="run-status">
+      <div class="progress"><span class="progress-bar" id="scan-bar" style="width:${pct}%"></span></div>
+      <div class="progress-txt"><b id="scan-msg">${esc(msg)}</b><span class="pct" id="scan-pct">${pct}%</span></div>
+    </div>`;
+
+  const consoleEmpty = `<div class="console-empty-state">
+      <span class="ces-ico">${ico(scanning ? 'wifi' : 'terminal', 22)}</span>
+      <b>${scanning ? '正在检测中…' : '检测日志会实时显示在这里'}</b>
+      <span>${scanning ? '进度与日志会在上方与这里实时更新，检测完成后自动切换为结果视图。' : '确认上方「当前设置」后点击「开始检测」。检测完成后会列出推荐服务器，并引导你前往「推荐清单」写入 hosts。'}</span>
+    </div>`;
+
+  return `<div class="page scan-page">
+    ${leadHTML({
+      tone: 'anchor', icon: 'target', cls: 'lead-hero',
+      kicker: `${ico('sparkles', 13)} NIKKE GLOBAL · CDN ROUTE OPTIMIZER`,
+      title: '让每一次登录与更新，都走<em>最快的节点。</em>',
+      sub: '并行查询系统 DNS、公共 DNS 与 DoH，结合 CloudFront / EdgeOne 动态边缘发现，对候选节点逐一进行 TLS 证书校验、TCP 延迟与真实补包分片测速，再生成可一键写入的 hosts 推荐清单。',
+      meta, visual, foot,
+    })}
+    ${consoleHTML(state.log, { title: 'engine · 检测日志', cls: 'fill-console', empty: consoleEmpty })}
+  </div>`;
+}
+
+/* 检测完成后的结果视图：默认不滚动，点击服务器节点展开域名与候选明细 */
+function scanResultView(res) {
+  const recCount = res.entries?.length || 0;
+  const recDomains = new Set((res.entries || []).map((e) => e.domain)).size;
+  const recServers = new Set((res.entries || []).map((e) => e.ip)).size;
+  const secs = (res.durationMs / 1000).toFixed(1);
+  const t = res.target;
+  const speedTxt = t
+    ? `${t.label || '测速样本'} · ${fmtKbps(t.kbps)}${t.reliable ? '' : '（仅参考）'}`
+    : (res.speed ? (res.results.some((r) => r.triedSpeed) ? '无可用测速样本' : '未启用测速') : '快速检测未测速');
+  const modeTxt = MODE_LABEL[res.mode] || res.mode;
+  const { groups, unselected } = groupScanServers();
+  const selectedIp = groups.some((g) => g.ip === state.selectedServer) ? state.selectedServer : (groups[0]?.ip || null);
+  state.selectedServer = selectedIp;
+  const selectedGroup = groups.find((g) => g.ip === selectedIp) || null;
+  const serverCards = groups.map((g) => serverPickHTML(g, g.ip === selectedIp)).join('');
+  const serverDetail = selectedGroup ? serverDetailHTML(selectedGroup) : '';
+  const unselectedHtml = unselected.length
+    ? `<details class="builtin scan-unselected-details">
+        <summary>${ico('alert', 14)} 未选出节点的域名（${unselected.length} 个 · 当前模式下没有可用地址）</summary>
+        <div class="builtin-body"><div class="results-grid">${unselected.map(domainCard).join('')}</div></div>
+      </details>`
+    : '';
+  const logLines = state.log || [];
+  const logHtml = `<details class="builtin scan-log-details">
+      <summary>${ico('terminal', 14)} 查看检测日志（${logLines.length} 行）</summary>
+      <div class="builtin-body">${logLines.length
+        ? logLines.map((l) => `<div class="log-line ${logClass(l)}">${esc(l) || ' '}</div>`).join('')
+        : '<div class="log-line l-dim">本次检测没有日志输出</div>'}</div>
+    </details>`;
+
+  const resMeta = res.recommended
+    ? `${leadStatHTML(recCount, '条推荐')}${leadStatHTML(recDomains, '个域名')}${leadStatHTML(recServers, '个服务器')}
+       <span class="lead-meta-txt">写入模式 ${esc(modeTxt)} · 耗时 ${secs} 秒 · 生成于 ${esc(res.startedAt)}</span>
+       <button class="link-btn" data-action="nav" data-page="config">${ico('sliders', 13)} 修改检测设置</button>`
+    : `<span class="lead-meta-txt">已检测 ${res.results.length} 个域名 · 写入模式 ${esc(modeTxt)} · 耗时 ${secs} 秒 · 生成于 ${esc(res.startedAt)}</span>
+       <button class="link-btn" data-action="nav" data-page="config">${ico('sliders', 13)} 修改检测设置</button>`;
+  const lead = leadHTML({
+    tone: res.recommended ? 'ok' : 'warn',
+    icon: res.recommended ? 'checkCircle' : 'alert',
+    title: res.recommended ? '检测完成，推荐清单已生成' : '检测完成，但本轮没有可用地址',
+    sub: res.recommended
+      ? '下一步：前往「推荐清单」核对差异后点击「写入 hosts」。'
+      : '已保留上一次的推荐文件；可以到「检测设置」切换「自动」模式或调整检测深度后重新检测。',
+    actions: res.recommended
+      ? `<button class="btn btn-primary" data-action="nav" data-page="recommend">${ico('list', 15)} 前往推荐清单修改 hosts ${ico('arrowRight', 14)}</button>
+         <button class="btn btn-ghost" data-action="apply-recommended">${ico('save', 14)} 直接写入 hosts</button>
+         <button class="btn btn-ghost" data-action="start">${ico('refresh', 14)} 重新检测</button>`
+      : `<button class="btn btn-primary" data-action="nav" data-page="config">${ico('sliders', 15)} 修改检测设置</button>
+         <button class="btn btn-ghost" data-action="start">${ico('refresh', 14)} 重新检测</button>`,
+    foot: resMeta,
+  });
+
+  const emptyHtml = !groups.length && !unselected.length
+    ? `<div class="scan-result-empty">${ico('info', 18)} 本轮没有任何域名的检测结果，请到「检测设置」调整后重新检测。</div>`
+    : '';
+
+  const workbench = groups.length ? `<section class="card card-pad fill-card srv-card">
+      ${cardHeadHTML({
+        icon: 'server',
+        title: `推荐服务器 <span class="badge muted">${groups.length} 个节点 · ${recDomains} 个域名</span>`,
+        sub: '点击左侧服务器，查看它服务的域名与候选明细',
+        actions: `<span class="result-channel" title="${esc(speedTxt)}">${ico('zap', 13)} ${esc(speedTxt)}</span>`,
+      })}
+      <div class="srv-workbench">
+        <div class="server-list scroll-pane" role="tablist" aria-label="推荐服务器">${serverCards}</div>
+        ${serverDetail}
+      </div>
+    </section>` : '';
+
+  return `<div class="page scan-page scan-result-page">
+    ${lead}
+    <div class="page-body scan-result-body">
+      ${workbench}
+      ${emptyHtml}
+      ${unselectedHtml}
+      ${logHtml}
+    </div>
+  </div>`;
+}
+
+/* ============================================================
+   View: config (检测设置)
+   ============================================================ */
+function configView() {
+  const st = state.st;
+  if (!st) return `<div class="page">${loadingCard()}</div>`;
+  const v6On = st?.ipv6Available !== false;
   const domains = st?.domains || [];
   const mode = state.scanReq.mode;
   const speed = state.scanReq.speed;
   const scanning = state.scanning;
   const selected = state.scanReq.domains;
   const downloadCount = domains.filter((d) => selected.has(d.domain) && d.needSpeed).length;
-  const pct = scanning ? Math.round(state.progress.percent || 0) : (state.scan ? 100 : 0);
-  const done = !!state.scan && !scanning;
-  let msg;
-  if (scanning) msg = state.progress.message || '准备中…';
-  else if (state.scan) msg = `${state.scan.message} · 耗时 ${(state.scan.durationMs / 1000).toFixed(1)} 秒 · 生成于 ${state.scan.startedAt}`;
-  else msg = '准备就绪：选择写入模式与检测深度，然后开始检测';
 
-  const modeBtns = ['auto', 'ipv4', 'ipv6', 'both'].map((m) => `<button class="seg-btn ${mode === m ? 'active' : ''}" data-action="mode" data-mode="${m}" ${scanning ? 'disabled' : ''}>${MODE_LABEL[m]}</button>`).join('');
-  const chips = domains.map((d) => {
-    const on = selected.has(d.domain);
-    return `<button class="dchip ${on ? 'on' : ''}" data-action="toggle-domain" data-domain="${esc(d.domain)}" ${scanning ? 'locked disabled' : ''}>
-      <span class="dchip-check">${ico('check', 12)}</span>
-      <span class="dchip-main"><b>${esc(d.domain)}</b><span class="dchip-role">${esc(d.role)}${d.needSpeed ? ` <span class="dchip-speed">${ico('zap', 10)} 测速</span>` : ''}</span></span>
-    </button>`;
+  const modeBtns = ['auto', 'ipv4', 'ipv6', 'both'].map((m) => {
+    const v6Only = m === 'ipv6' || m === 'both';
+    const disabled = scanning || (!v6On && v6Only);
+    const tip = !v6On && v6Only ? ' title="本机没有可用的 IPv6 出口，已自动禁用"' : '';
+    return `<button class="seg-btn ${mode === m ? 'active' : ''}" data-action="mode" data-mode="${m}" ${disabled ? 'disabled' : ''}${tip}>${MODE_LABEL[m]}</button>`;
   }).join('');
-
+  const modeDesc = (!v6On && mode === 'auto') ? '本机没有可用的 IPv6 出口，自动模式仅使用 IPv4 地址' : MODE_DESC[mode];
+  const groups = groupedDomains(domains);
+  const regionGroups = groups.filter((g) => g.id !== 'core');
+  const selectedRegions = regionGroups.filter((g) => g.domains.every((d) => selected.has(d.domain))).length;
+  const groupHtmlOf = (g) => {
+    const total = g.domains.length;
+    const count = g.domains.filter((d) => selected.has(d.domain)).length;
+    const all = count === total;
+    const partial = count > 0 && !all;
+    const chips = g.domains.map((d) => {
+      const on = selected.has(d.domain);
+      return `<button class="dchip ${on ? 'on' : ''}" data-action="toggle-domain" data-domain="${esc(d.domain)}" title="${esc(d.domain)} · ${esc(d.role)}" ${scanning ? 'locked disabled' : ''}>
+        <span class="dchip-check">${ico('check', 12)}</span>
+        <span class="dchip-main"><b>${esc(d.domain)}</b><span class="dchip-role">${esc(d.role)}${d.needSpeed ? ` <span class="dchip-speed">${ico('zap', 10)} 测速</span>` : ''}</span></span>
+      </button>`;
+    }).join('');
+    return `<section class="dgroup ${g.id === 'core' ? 'dgroup-core' : ''} ${all ? 'all' : partial ? 'partial' : ''}">
+      <button class="dgroup-head" data-action="toggle-region" data-group="${esc(g.id)}" aria-pressed="${all ? 'true' : 'false'}" title="${all ? '取消选择' : '选中'}${esc(g.label)}的全部域名" ${scanning ? 'disabled' : ''}>
+        <span class="dgroup-check">${all ? ico('check', 11) : (partial ? '<i></i>' : '')}</span>
+        <span class="dgroup-name">${esc(g.label)}</span>
+        <span class="dgroup-sub">${esc(g.sub)}</span>
+        <span class="dgroup-count">${count}/${total}</span>
+      </button>
+      <div class="domain-chips">${chips}</div>
+    </section>`;
+  };
+  const coreGroup = groups.find((g) => g.id === 'core');
+  const regionHtml = regionGroups.map(groupHtmlOf).join('');
+  const groupsHtml = `${coreGroup ? groupHtmlOf(coreGroup) : ''}<div class="dgroup-grid">${regionHtml}</div>`;
   const channelText = state.target ? `${state.target.label || '可用'}` : (speed ? '自动探测补包分片' : '未启用（快速检测）');
 
-  const hero = `<section class="card bento-cell anchor hero bento-w2 bento-h2">
-    <div class="hero-copy">
-      <div class="eyebrow">${ico('sparkles', 13)} NIKKE GLOBAL · CDN ROUTE OPTIMIZER</div>
-      <h1>让每一次登录与更新，<br/>都走<em>最快的节点</em>。</h1>
-      <p>并行查询系统 DNS、公共 DNS 与 DoH，结合 CloudFront / EdgeOne 动态边缘发现，对候选节点逐一进行 TLS 证书校验、TCP 延迟与真实补包分片测速，再生成可一键写入的 hosts 推荐清单。</p>
-      <div class="hero-tags">
-        <span class="hero-tag">${ico('globe', 13)} ${domains.length} 个游戏域名</span>
-        <span class="hero-tag">${ico('shield', 13)} 证书链 · 域名 · 有效期</span>
-        <span class="hero-tag">${ico('zap', 13)} 真实补包分片测速</span>
-        <span class="hero-tag">${ico('layers', 13)} IPv4 / IPv6 双栈</span>
-      </div>
-    </div>
-    <div class="hero-side">
-      ${radarHTML(scanning, state.progress.percent, done)}
-      <span class="hero-side-note">${ico(scanning ? 'wifi' : 'checkCircle', 13)} ${scanning ? '正在并行探测节点…' : (done ? '本次检测已完成' : '等待开始检测')}</span>
-    </div>
-  </section>`;
+  const runBtn = scanning
+    ? `<button class="btn btn-on-anchor is-danger" data-action="cancel">${ico('stop', 16)} 取消检测</button>`
+    : `<button class="btn btn-on-anchor" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} ${state.scan ? '重新检测' : '开始检测'}</button>`;
 
-  const deckConfig = `<section class="card bento-cell deck-config bento-w2">
-    <div class="bento-head">
-      <div>
-        <div class="cell-kicker">${ico('sliders', 14)} 检测设置</div>
-        <h2 class="cell-title">写入模式与检测深度</h2>
-      </div>
-    </div>
+  const lead = leadHTML({
+    tone: 'anchor', icon: 'sliders',
+    title: selected.size ? `已选 ${selected.size} 个域名 · ${MODE_LABEL[mode]} · ${speed ? '完整检测' : '快速检测'}` : '还没有选择检测域名',
+    sub: scanning
+      ? '检测正在运行，设置暂时锁定；可以取消检测，或等它完成后回到「检测台」查看结果。'
+      : (selected.size
+        ? '按当前设置开始检测，完成后自动跳到「检测台」并生成新的推荐清单。'
+        : '请先在下方「检测域名」中至少选择一个域名，再开始检测。'),
+    meta: `<span class="lead-chip">${ico('layers', 13)} ${downloadCount} 个下载域名测速</span>
+      <span class="lead-chip">${ico('clock', 13)} 约 ${speed ? '1 分钟' : '30 秒'}</span>
+      <span class="lead-chip">${ico('zap', 13)} 通道：${esc(channelText)}${state.target?.kbps ? ` · ${fmtKbps(state.target.kbps)}` : ''}</span>`,
+    actions: `${runBtn}
+      <button class="btn btn-on-anchor is-plain" data-action="nav" data-page="scan">${ico('target', 15)} 返回检测台</button>`,
+  });
+
+  const deckConfig = `<section class="card card-pad fill-card deck-config${v6On ? '' : ' has-warn'}">
+    ${cardHeadHTML({ icon: 'sliders', title: '写入模式与检测深度', sub: '选择 IP 版本与检测深度' })}
     <div class="deck-block">
       <div class="deck-label">IP 写入模式 <small>切换后需要重新检测</small></div>
       <div class="seg">${modeBtns}</div>
-      <div class="mode-desc">${ico('info', 14)} ${MODE_DESC[mode]}</div>
+      <div class="mode-desc">${ico('info', 14)} ${modeDesc}</div>
+      ${!v6On ? `<div class="mode-desc">${ico('alert', 14)} 未检测到可用的 IPv6 出口，IPv6 模式与相关检测已自动禁用。</div>` : ''}
     </div>
     <div class="deck-block">
       <div class="deck-label">检测深度</div>
@@ -424,87 +707,36 @@ function scanView() {
         </button>
       </div>
     </div>
-    <div class="deck-block">
-      <div class="deck-label">本次计划</div>
-      <div class="plan-card">
-        <div class="legend">
-          <div class="li">${ico('layers', 14)} <span>已选 <b class="strong">${selected.size}</b> / ${domains.length} 个域名，其中 ${downloadCount} 个会做下载测速</span></div>
-          <div class="li">${ico('globe', 14)} <span>写入模式：<b class="strong">${MODE_LABEL[mode]}</b> · 预计 ${speed ? '约 1 分钟' : '约 30 秒'}</span></div>
-          <div class="li">${ico('zap', 14)} <span>测速通道：<b class="strong">${esc(channelText)}</b>${state.target?.kbps ? ` · 实测 ${fmtKbps(state.target.kbps)}` : ''}</span></div>
-        </div>
+    <div class="flow-card">
+      <div class="flow-title">${ico('layers', 13)} 检测流程</div>
+      <div class="flow-steps">
+        <span class="flow-step"><i>1</i>收集候选</span>
+        <span class="flow-step"><i>2</i>筛选连接</span>
+        <span class="flow-step"><i>3</i>比较下载</span>
+        <span class="flow-step"><i>4</i>生成清单</span>
       </div>
     </div>
+    <div class="deck-hint">${ico('info', 13)} 写入模式与检测深度会用于下一次检测；下载测速只针对下载类域名。</div>
   </section>`;
 
-  const deckDomains = `<section class="card bento-cell deck-domains bento-w2">
-    <div class="bento-head">
-      <div>
-        <div class="cell-kicker">${ico('globe', 14)} 检测域名</div>
-        <h2 class="cell-title">选择要探测的域名</h2>
-      </div>
-      <div class="chips-actions">
+  const deckDomains = `<section class="card card-pad fill-card deck-domains">
+    ${cardHeadHTML({
+      icon: 'globe', title: '检测域名', sub: '按区服勾选要探测的域名',
+      actions: `<div class="chips-actions">
         <button class="link-btn" data-action="select-all" ${scanning ? 'disabled' : ''}>全选</button>
         <button class="link-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心 5 项</button>
         <button class="link-btn" data-action="select-none" ${scanning ? 'disabled' : ''}>清空</button>
-      </div>
-    </div>
-    <div class="domain-chips">${chips}</div>
-    <div class="run-row">
-      ${scanning
-        ? `<button class="btn btn-danger btn-lg" data-action="cancel">${ico('stop', 16)} 取消检测</button>`
-        : `<button class="btn btn-primary btn-lg" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} ${state.scan ? '重新检测' : '开始检测'}</button>`}
-      <div class="run-status">
-        <div class="progress"><span class="progress-bar" id="scan-bar" style="width:${pct}%"></span></div>
-        <div class="progress-txt"><b id="scan-msg">${esc(msg)}</b><span class="pct" id="scan-pct">${pct}%</span></div>
-      </div>
-    </div>
+      </div>`,
+    })}
+    <div class="deck-label domain-label">按区服勾选 <small>已选 ${selectedRegions}/${regionGroups.length} 个区服 · 点击区服可整组选中或取消</small></div>
+    <div class="domain-groups">${groupsHtml}</div>
+    <div class="deck-hint">${ico('info', 13)} 勾选区服会同步选中该区服全部网关域名，也可单独勾选任意域名</div>
   </section>`;
 
-  let statsHtml = '';
-  let resultsHtml = '';
-  const res = state.scan;
-  if (res && state.resultOrder.length) {
-    const recCount = res.entries?.length || 0;
-    const recDomains = new Set((res.entries || []).map((e) => e.domain)).size;
-    const secs = (res.durationMs / 1000).toFixed(1);
-    const t = res.target;
-    const channelVal = t ? '已就绪' : (res.results.some((r) => r.triedSpeed) ? '无样本' : '未启用');
-    const channelSub = t ? `${t.label || '测速样本'} · ${fmtKbps(t.kbps)}${t.reliable ? '' : '（仅参考）'}` : (res.speed ? 'cloud 按延迟 + 证书选择' : '快速模式只测延迟与证书');
-    statsHtml = `<div class="stats-row">
-      <div class="stat bento-cell accent"><div class="stat-label">${ico('list', 13)} 推荐条目</div><div class="stat-value">${recCount}<small>条 / ${recDomains} 域名</small></div><div class="stat-sub">${res.recommended ? `已保存 · 分布在 ${new Set((res.entries || []).map((e) => e.ip)).size} 个服务器` : '没有可写入的地址'}</div></div>
-      <div class="stat bento-cell"><div class="stat-label">${ico('target', 13)} 已检测域名</div><div class="stat-value">${res.results.length}<small>个</small></div><div class="stat-sub">写入模式：${MODE_LABEL[res.mode] || res.mode}</div></div>
-      <div class="stat bento-cell"><div class="stat-label">${ico('clock', 13)} 扫描耗时</div><div class="stat-value">${secs}<small>秒</small></div><div class="stat-sub">完成于 ${esc(res.startedAt)}</div></div>
-      <div class="stat bento-cell"><div class="stat-label">${ico('zap', 13)} 测速通道</div><div class="stat-value" style="font-size:22px">${channelVal}</div><div class="stat-sub" title="${esc(channelSub)}">${esc(channelSub)}</div></div>
-    </div>`;
-    const callout = res.recommended
-      ? `<div class="callout-row">
-          <button class="btn btn-primary" data-action="apply-recommended">${ico('save', 16)} 写入 hosts</button>
-          <button class="btn btn-ghost" data-action="nav" data-page="recommend">${ico('list', 16)} 查看推荐清单</button>
-          <span class="spacer"></span>
-          <span class="muted callout-note">写入只改动清单中的域名，并会自动备份整个 hosts</span>
-        </div>`
-      : `<div class="banner warn bento-cell bento-w4">${ico('alert', 18)}<div><b>本轮没有可用地址（模式：${MODE_LABEL[res.mode] || res.mode}）</b>，已保留上一次的推荐文件。可以切换到「自动」模式或重新检测。</div></div>`;
-    const { groups, unselected } = groupScanServers();
-    const serverCards = groups.map(serverCardHTML).join('');
-    const unselectedHtml = unselected.length
-      ? `<div class="section-title"><h2>${ico('alert', 17)} 未选出节点的域名</h2><span class="hint">${unselected.length} 个域名在当前模式下没有可用地址</span></div>
-         <div class="results-grid">${unselected.map(domainCard).join('')}</div>`
-      : '';
-    resultsHtml = `<div class="bento-zone bento-w4 results-zone">
-      ${callout}
-      <div class="section-title"><h2>${ico('server', 17)} 推荐服务器</h2><span class="hint">${groups.length} 个服务器节点服务 ${recDomains} 个域名 · 同一 IP 的域名放在一起，点击域名展开候选明细</span></div>
-      <div class="results-grid">${serverCards}</div>
-      ${unselectedHtml}
-    </div>`;
-  }
-
-  return `<div class="page bento">
-    ${hero}
-    ${consoleHTML(state.log, { title: 'engine · 检测日志', tall: false, cls: 'bento-w2 bento-h2' })}
-    ${deckConfig}
-    ${deckDomains}
-    ${statsHtml}
-    ${resultsHtml}
+  return `<div class="page config-page">
+    ${actionCardHTML()}
+    ${lead}
+    <div class="page-body config-grid">${deckConfig}${deckDomains}</div>
   </div>`;
 }
 
@@ -552,35 +784,50 @@ function groupScanServers() {
   return { groups, unselected };
 }
 
-// 服务器卡片：一个 IP 一张卡，下面挂它服务的所有域名（每个域名可单独展开候选明细）
-function serverCardHTML(g) {
+// 服务器选择项（左列）：点击选中，右侧查看该节点服务的域名与候选明细
+function serverPickHTML(g, selected) {
+  const latTxt = g.minMs == null ? '' : (g.minMs === g.maxMs ? `${g.minMs}ms` : `${g.minMs}–${g.maxMs}ms`);
+  const title = `${g.ip} · ${g.members.length} 个域名${latTxt ? ` · 延迟 ${latTxt}` : ''}`;
+  return `<button class="srv-pick ${selected ? 'active' : ''}" data-action="select-server" data-ip="${esc(g.ip)}" role="tab" aria-selected="${selected}" title="${esc(title)}">
+    <span class="badge v${g.family}">IPv${g.family}</span>
+    <span class="srv-pick-ip">${esc(g.ip)}</span>
+    <span class="srv-pick-meta">${g.members.length} 域名${latTxt ? ` · ${latTxt}` : ''}${ico('chevron', 14, 'srv-pick-chev')}</span>
+  </button>`;
+}
+
+// 服务器详情（右列）：展示选中节点的域名列表，单个域名可再展开候选明细
+function serverDetailHTML(g) {
   const latTxt = g.minMs == null ? '' : (g.minMs === g.maxMs ? `${g.minMs}ms` : `${g.minMs}–${g.maxMs}ms`);
   const doms = g.members.map(({ res, row }) => {
-    const open = state.expanded.has(res.domain);
+    const domOpen = state.expanded.has(res.domain);
     const meta = [];
     if (row && row.ms != null) meta.push(`<span class="srv-ms ${latClass(row.ms)}">${row.ms}ms</span>`);
     if (row && row.kbps) meta.push(`<span class="chip-speed">单 ${fmtKbps(row.kbps)}</span>`);
     if (row && row.multiKbps) meta.push(`<span class="chip-speed">${row.multiThreads || 4} 线程 ${fmtKbps(row.multiKbps)}</span>`);
     const rows = res.rows || [];
-    return `<div class="srv-dom ${open ? 'open' : ''}">
-      <button class="srv-dom-head" data-action="toggle-cand" data-domain="${esc(res.domain)}" aria-expanded="${open}">
+    return `<div class="srv-dom ${domOpen ? 'open' : ''}">
+      <button class="srv-dom-head" data-action="toggle-cand" data-domain="${esc(res.domain)}" aria-expanded="${domOpen}">
         <span class="srv-dom-name">${esc(res.domain)}</span>
         <span class="role-tag">${esc(res.role)}</span>
         <span class="srv-dom-meta">${meta.join('')}${ico('chevron', 14, 'srv-chev')}</span>
       </button>
-      ${rows.length ? `<div class="cand-wrap ${open ? 'open' : ''}">${candidateListHTML(rows, res.selected || [])}</div>` : ''}
+      ${rows.length ? `<div class="cand-wrap ${domOpen ? 'open' : ''}">${candidateListHTML(rows, res.selected || [])}</div>` : ''}
     </div>`;
   }).join('');
-  return `<article class="dres selected srv-card">
-    <div class="dres-head">
-      <div style="min-width:0">
-        <div class="srv-ip-line"><span class="badge v${g.family}">IPv${g.family}</span><span class="srv-ip">${esc(g.ip)}</span></div>
-        <div class="dres-role">服务器节点 · 服务 ${g.members.length} 个域名${latTxt ? ` · 延迟 ${latTxt}` : ''}</div>
+  return `<section class="srv-detail" role="tabpanel">
+    <div class="srv-detail-head">
+      <div class="srv-detail-title">
+        <span class="badge v${g.family}">IPv${g.family}</span>
+        <span class="srv-ip">${esc(g.ip)}</span>
+        <span class="badge ok">推荐节点</span>
       </div>
-      <span class="dres-state"><span class="badge ok">推荐节点</span></span>
+      <div class="srv-detail-sub">
+        <span>${g.members.length} 个域名${latTxt ? ` · 延迟 ${latTxt}` : ''}</span>
+        <span class="srv-detail-hint">点击域名展开候选明细</span>
+      </div>
     </div>
-    <div class="srv-dom-list">${doms}</div>
-  </article>`;
+    <div class="srv-detail-body scroll-pane"><div class="srv-dom-list">${doms}</div></div>
+  </section>`;
 }
 
 // 未选出节点的域名：保留原有单域名卡片（只展示失败原因与候选明细）
@@ -617,14 +864,14 @@ function recommendView() {
   const missing = [...cmp.values()].filter((v) => v === 'missing').length;
 
   if (!entries.length && !st.hasRecommended) {
-    return `<div class="page bento">
+    return `<div class="page">
       ${actionCardHTML()}
-      <section class="card bento-cell bento-w4 empty-card">
+      <section class="card card-pad empty-card">
         <div class="empty">
           <div class="empty-ico">${ico('list', 26)}</div>
           <b>还没有推荐清单</b>
           <p>先在「检测台」运行一次检测，工具会自动把每个域名的推荐地址保存为 hosts-recommended.txt，然后可以在这里核对并写入。</p>
-          <button class="btn btn-primary" data-action="nav" data-page="scan">${ico('target', 16)} 去检测台开始检测</button>
+          <button class="btn btn-primary" data-action="nav" data-page="config">${ico('sliders', 16)} 去检测设置开始检测</button>
         </div>
       </section>
     </div>`;
@@ -660,50 +907,38 @@ function recommendView() {
 
   const domainCount = new Set(entries.map((e) => e.domain)).size;
   const rawLines = (st.recommendedText || '').replace(/\n$/, '').split('\n');
+  const hasAction = state.action?.page === 'recommend';
+  const tone = diff ? 'warn' : (missing ? 'info' : 'ok');
 
-  return `<div class="page bento">
+  const lead = leadHTML({
+    tone, icon: 'list',
+    title: '推荐 hosts 清单已生成',
+    sub: `生成于 ${esc(st.recommendedTime || '未知')} · 写入模式 ${esc(MODE_LABEL[st.mode] || '自动')}`,
+    meta: `<span class="badge ok">已一致 ${same}</span>
+      <span class="badge warn">需更新 ${diff}</span>
+      <span class="badge muted">未写入 ${missing}</span>
+      <button class="link-btn" data-action="nav" data-page="config">${ico('sliders', 13)} 修改设置</button>
+      <span class="lead-note">${ico('shield', 13)} 写入会弹出 UAC 授权 · 自动备份 · 只改清单域名 · 刷新 DNS 并复核</span>`,
+    actions: `<button class="btn btn-primary" data-action="apply-recommended" ${state.action?.status === 'running' ? 'disabled' : ''}>${ico('save', 15)} 写入 hosts</button>
+      <button class="btn btn-ghost" data-action="nav" data-page="hosts">${ico('server', 14)} 查看 hosts</button>`,
+  });
+
+  return `<div class="page recommend-page">
     ${actionCardHTML()}
-    <div class="bento-zone bento-w3 stack">
-      <section class="card bento-cell recommend-list">
-        <div class="card-head">
-          <div>
-            <div class="card-title">${ico('list', 18, 'ct-ico')} 推荐 hosts 清单</div>
-            <div class="card-sub">生成于 ${esc(st.recommendedTime || '未知')} · 共 ${entries.length} 条地址 / ${domainCount} 个域名 / ${groups.length} 个服务器 · ${esc(st.modeLabel || '')}</div>
-          </div>
-          <div class="row">
-            <button class="btn btn-primary" data-action="apply-recommended" ${state.action?.status === 'running' ? 'disabled' : ''}>${ico('save', 16)} 写入 hosts</button>
-          </div>
-        </div>
-        <div class="srv-list">${groupedHtml}</div>
+    ${hasAction ? '' : lead}
+    <div class="page-body recommend-body">
+      <section class="card card-pad fill-card recommend-list">
+        ${cardHeadHTML({
+          icon: 'list',
+          title: '按服务器核对',
+          sub: `共 ${entries.length} 条地址 / ${domainCount} 个域名 / ${groups.length} 个服务器，按服务器归组展示`,
+        })}
+        <div class="srv-list scroll-pane">${groupedHtml}</div>
       </section>
-      <details class="builtin bento-cell">
-        <summary>${ico('terminal', 14)} 查看原始 hosts-recommended.txt</summary>
+      ${hasAction ? '' : `<details class="builtin recommend-raw">
+        <summary>${ico('terminal', 14)} 查看原始 hosts-recommended.txt（${rawLines.length} 行）</summary>
         <div class="builtin-body">${rawLines.map((l) => `<div class="raw-line"><span class="${l.startsWith('#') ? 'raw-comment' : 'raw-addr'}">${esc(l) || ' '}</span></div>`).join('')}</div>
-      </details>
-    </div>
-    <div class="bento-zone bento-w1 stack side-stack">
-      <section class="card bento-cell">
-        <div class="card-title" style="margin-bottom:16px">${ico('shield', 17, 'ct-ico')} 写入前请知悉</div>
-        <div class="steps">
-          <div class="step"><span class="step-num">1</span><div class="step-txt"><b>弹出 UAC 授权</b>：点击写入后 Windows 会询问管理员权限，请选择「是」。</div></div>
-          <div class="step"><span class="step-num">2</span><div class="step-txt"><b>自动备份</b>：修改前把整个 hosts 文件复制到 backup 目录，随时可恢复。</div></div>
-          <div class="step"><span class="step-num">3</span><div class="step-txt"><b>只改清单域名</b>：替换或清理目标域名的旧记录，其它记录、注释与对齐方式原样保留。</div></div>
-          <div class="step"><span class="step-num">4</span><div class="step-txt"><b>刷新并复核</b>：写入后自动执行 ipconfig /flushdns，并按 hosts 重新解析确认生效。</div></div>
-        </div>
-      </section>
-      <section class="card bento-cell">
-        <div class="card-title" style="margin-bottom:14px">${ico('pulse', 17, 'ct-ico')} 与当前 hosts 对比</div>
-        <div class="row wrap" style="gap:8px">
-          <span class="badge ok">已一致 ${same} 个域名</span>
-          <span class="badge warn">需更新 ${diff} 个域名</span>
-          <span class="badge muted">未写入 ${missing} 个域名</span>
-        </div>
-        <p class="muted" style="font-size:12px;margin-top:14px;line-height:1.7">写入会以这份清单为准更新目标域名，清单以外的 hosts 记录不会被改动。检测后如果切换过 IP 模式，请重新检测以生成对应清单。</p>
-        <div class="row wrap" style="margin-top:16px;gap:10px">
-          <button class="btn btn-ghost btn-sm" data-action="nav" data-page="hosts">${ico('server', 14)} 查看当前 hosts</button>
-          <button class="btn btn-ghost btn-sm" data-action="nav" data-page="scan">${ico('refresh', 14)} 重新检测</button>
-        </div>
-      </section>
+      </details>`}
     </div>
   </div>`;
 }
@@ -746,28 +981,35 @@ function hostsView() {
 
   const rawHtml = (st.rawHostsLines || []).length
     ? `<div class="raw-box">${st.rawHostsLines.map((l, i) => `<div class="raw-line"><span class="raw-no">${i + 1}</span><span>${esc(l)}</span></div>`).join('')}</div>`
-    : `<div class="empty" style="padding:30px"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的 NIKKE 记录。</p></div>`;
+    : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的 NIKKE 记录。</p></div>`;
 
-  return `<div class="page bento">
-    <div class="stat-grid">
-      <div class="stat-card"><div class="stat-label">${ico('server', 13)} 生效记录</div><div class="stat-value">${cur.length}<small>条</small></div><div class="stat-sub">仅统计包含 nikke 且地址可用的行</div></div>
-      <div class="stat-card"><div class="stat-label">${ico('globe', 13)} IPv4 记录</div><div class="stat-value">${v4}<small>条</small></div><div class="stat-sub">A 记录</div></div>
-      <div class="stat-card"><div class="stat-label">${ico('layers', 13)} IPv6 记录</div><div class="stat-value">${v6}<small>条</small></div><div class="stat-sub">AAAA 记录 · Windows 通常优先使用</div></div>
-      <div class="stat-card"><div class="stat-label">${ico('pulse', 13)} 同步状态</div><div class="stat-value stat-value-text">${esc(summary)}</div><div class="stat-sub">${st.entries?.length ? '与 hosts-recommended.txt 对比' : '尚无推荐清单可供对比'}</div></div>
+  const tone = !cur.length ? 'warn' : (diffCount ? 'warn' : (st.entries?.length ? 'ok' : 'info'));
+  const running = state.action?.page === 'hosts' && state.action?.status === 'running';
+  const lead = leadHTML({
+    tone, icon: 'server',
+    title: cur.length ? 'hosts 生效中' : 'hosts 尚未配置 NIKKE 记录',
+    sub: `hosts 位置：<span class="mono">${esc(st.paths.hosts)}</span>`,
+    meta: `${leadStatHTML(cur.length, '生效记录')}${leadStatHTML(v4, 'IPv4 记录')}${leadStatHTML(v6, 'IPv6 记录')}
+      <span class="badge ${tone === 'info' ? 'info' : tone}">${esc(summary)}</span>`,
+    actions: `<button class="btn btn-ghost" data-action="refresh" ${running ? 'disabled' : ''}>${ico('refresh', 14)} 刷新</button>
+      <button class="btn btn-ghost" data-action="nav" data-page="recommend">${ico('list', 14)} 查看推荐清单</button>
+      <button class="btn btn-ghost btn-danger-soft" data-action="clear-hosts" ${!cur.length || running ? 'disabled' : ''} title="${cur.length ? '删除 hosts 中所有通过本工具写入的 NIKKE 记录（清空前自动备份）' : 'hosts 中没有 NIKKE 记录'}">${ico('trash', 14)} 一键清空</button>`,
+  });
+  const hasAction = state.action?.page === 'hosts';
+
+  return `<div class="page hosts-page">
+    ${lead}
+    ${hasAction && cur.length ? actionCardHTML() : ''}
+    <div class="page-body hosts-body">
+      <section class="card card-pad fill-card hosts-records">
+        ${cardHeadHTML({ icon: 'server', title: 'NIKKE 生效记录', sub: '仅统计包含 nikke 且地址可用的行，按服务器归组' })}
+        ${cur.length ? `<div class="srv-list scroll-pane">${groupedHosts}</div>` : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的记录。</p><button class="btn btn-primary btn-sm" data-action="nav" data-page="config">${ico('target', 14)} 去检测</button></div>`}
+      </section>
+      <section class="card card-pad fill-card hosts-raw">
+        ${cardHeadHTML({ icon: 'terminal', title: 'hosts 原始行', sub: '包含 nikke 字样的原始文本行（仅展示）' })}
+        ${rawHtml}
+      </section>
     </div>
-    <section class="card bento-cell hosts-records bento-w2">
-      <div class="card-head">
-        <div><div class="card-title">${ico('server', 18, 'ct-ico')} NIKKE 生效记录</div><div class="card-sub">hosts 位置：<span class="mono" style="user-select:text">${esc(st.paths.hosts)}</span></div></div>
-        <button class="btn btn-ghost btn-sm" data-action="refresh">${ico('refresh', 14)} 刷新</button>
-      </div>
-      ${cur.length ? `<div class="srv-list">${groupedHosts}</div>` : `<div class="empty" style="padding:34px"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的记录。</p><button class="btn btn-primary btn-sm" data-action="nav" data-page="scan">${ico('target', 14)} 去检测</button></div>`}
-    </section>
-    <section class="card bento-cell hosts-raw bento-w2">
-      <div class="card-head">
-        <div><div class="card-title">${ico('terminal', 17, 'ct-ico')} hosts 原始行</div><div class="card-sub">包含 nikke 字样的原始文本行（未写入任何内容，仅展示）</div></div>
-      </div>
-      ${rawHtml}
-    </section>
   </div>`;
 }
 
@@ -780,27 +1022,46 @@ function backupsView() {
   const backups = st.backups || [];
   const running = state.action?.status === 'running';
   const list = backups.length
-    ? `<div class="bak-list">${backups.map((b, i) => `<div class="bak-item">
+    ? `<div class="bak-list scroll-pane">${backups.map((b, i) => `<div class="bak-item">
         <div class="bak-ico">${ico('archive', 18)}</div>
         <div class="bak-info"><b>${esc(b.time)} ${i === 0 ? '<span class="latest-tag">最新</span>' : ''}</b><span title="${esc(b.name)}">${esc(b.name)}</span></div>
         <div class="bak-side">
           <span class="bak-size">${fmtSize(b.size || 0)}</span>
-          <button class="btn btn-ghost btn-sm" data-action="restore" data-name="${esc(b.name)}" ${running ? 'disabled' : ''}>${ico('undo', 14)} 恢复此备份</button>
+          <div class="bak-actions">
+            <button class="btn btn-ghost btn-sm" data-action="preview" data-name="${esc(b.name)}">${ico('eye', 14)} 预览</button>
+            <button class="btn btn-ghost btn-sm" data-action="restore" data-name="${esc(b.name)}" ${running ? 'disabled' : ''}>${ico('undo', 14)} 恢复此备份</button>
+          </div>
         </div>
       </div>`).join('')}</div>`
     : `<div class="empty"><div class="empty-ico">${ico('archive', 24)}</div><b>还没有任何备份</b><p>每次写入 hosts 之前，工具都会把原始 hosts 完整复制到 backup 目录，成功写入后这里就会出现第一份备份。</p></div>`;
 
-  return `<div class="page bento">
+  const hasAction = state.action?.page === 'backups';
+  const latest = backups[0];
+  const lead = leadHTML({
+    tone: backups.length ? 'warn' : 'info',
+    icon: backups.length ? 'alert' : 'archive',
+    title: backups.length ? '恢复会替换整个 hosts 文件' : '还没有任何备份',
+    sub: backups.length
+      ? '可先「预览」核对历史内容与差异；恢复会替换整个 hosts 文件并自动刷新 DNS 缓存。'
+      : '每次写入 hosts 之前，工具都会把原始 hosts 完整复制到 backup 目录，成功写入后这里就会出现第一份备份。',
+    meta: backups.length ? `${leadStatHTML(backups.length, '份备份')}<span class="lead-meta-txt">最新备份 ${esc(latest.time)} · ${esc(fmtSize(latest.size || 0))}</span>` : '',
+    actions: `<button class="btn btn-ghost" data-action="refresh">${ico('refresh', 14)} 刷新</button>`,
+  });
+
+  return `<div class="page backups-page">
     ${actionCardHTML()}
-    <section class="card bento-cell backups-list bento-w3">
-      <div class="card-head">
-        <div><div class="card-title">${ico('archive', 18, 'ct-ico')} hosts 备份 <span class="badge muted">${backups.length} 份</span></div><div class="card-sub">保存在 <span class="mono" style="user-select:text">${esc(st.paths.backupDir)}</span></div></div>
-        <button class="btn btn-ghost btn-sm" data-action="refresh">${ico('refresh', 14)} 刷新</button>
-      </div>
-      ${list}
-    </section>
-    <div class="banner warn bento-cell bento-w1 backup-warn">${ico('alert', 22)}<div><b>恢复会替换整个 hosts 文件。</b>如果之后还改过其他域名，请先保存这些改动；恢复成功后会自动刷新 DNS 缓存，并记录到 apply-log.txt。</div></div>
-    ${consoleHTML(st.applyLogTail || [], { id: 'apply-log-body', title: 'apply-log.txt · 最近操作', tall: true, cls: 'bento-w4' })}
+    ${hasAction ? '' : lead}
+    <div class="page-body backups-body">
+      <section class="card card-pad fill-card backups-list">
+        ${cardHeadHTML({
+          icon: 'archive',
+          title: `hosts 备份 <span class="badge muted">${backups.length} 份</span>`,
+          sub: `保存在 <span class="mono">${esc(st.paths.backupDir)}</span>`,
+        })}
+        ${list}
+      </section>
+      ${hasAction ? '' : consoleHTML(st.applyLogTail || [], { id: 'apply-log-body', title: 'apply-log.txt · 最近操作', cls: 'fill-console backups-console' })}
+    </div>
   </div>`;
 }
 
@@ -813,84 +1074,114 @@ function defaultsView() {
   const busy = state.defaultsBusy;
   const prog = state.defaultsProgress;
   const running = state.action?.status === 'running';
-  const cta = `<section class="card bento-cell anchor default-cta bento-w2">
-    <div class="anchor-ico">${ico('pulse', 24)}</div>
-    <div class="default-cta-copy">
-      <div class="cell-kicker on-anchor">${ico('shield', 13)} HEALTH CHECK</div>
-      <h2>按默认地址体检</h2>
-      <p>逐条检查 hosts 现有记录与内置默认地址：TCP 443 延迟、TLS 证书链 / 域名 / 有效期；下载类域名在证书通过且有可用资源路径时额外测速。整个过程不依赖游戏日志，也不会修改 hosts。</p>
-    </div>
-    <div class="default-cta-foot">
-      <button class="btn btn-on-anchor" data-action="check-defaults" ${busy ? 'disabled' : ''}>${busy ? `<span class="spinner sm"></span> 体检中…` : `${ico('play', 16)} 开始体检`}</button>
-      ${busy
-        ? `<div class="run-status"><div class="progress on-anchor-progress"><span class="progress-bar" style="width:${Math.round(prog.percent || 0)}%"></span></div><div class="progress-txt"><b id="scan-msg">${esc(prog.message || '正在体检默认地址…')}</b><span class="pct" id="scan-pct">${Math.round(prog.percent || 0)}%</span></div></div>`
-        : `<span class="anchor-note">${ico('checkCircle', 14)} 不修改 hosts · 不依赖游戏日志</span>`}
-    </div>
-  </section>`;
+  const lead = leadHTML({
+    tone: 'anchor', icon: 'pulse',
+    title: '按默认地址体检',
+    sub: '逐条检查 hosts 现有记录与内置默认地址：TCP 443 延迟、TLS 证书链 / 域名 / 有效期；下载类域名在证书通过且有可用资源路径时额外测速。整个过程不依赖游戏日志，也不会修改 hosts。',
+    meta: `<span class="lead-chip">${ico('shield', 13)} 不修改 hosts</span>
+      <span class="lead-chip">${ico('layers', 13)} 不依赖游戏日志</span>`,
+    actions: busy
+      ? `<button class="btn btn-on-anchor" data-action="check-defaults" disabled><span class="spinner sm"></span> 体检中…</button>`
+      : `<button class="btn btn-on-anchor" data-action="check-defaults">${ico('play', 16)} 开始体检</button>`,
+    foot: busy
+      ? `<div class="run-status"><div class="progress"><span class="progress-bar" style="width:${Math.round(prog.percent || 0)}%"></span></div><div class="progress-txt"><b id="scan-msg">${esc(prog.message || '正在体检默认地址…')}</b><span class="pct" id="scan-pct">${Math.round(prog.percent || 0)}%</span></div></div>`
+      : '',
+  });
 
-  const infoCard = `<section class="card bento-cell check-info bento-w2">
-    <div class="bento-head">
-      <div>
-        <div class="cell-kicker">${ico('list', 14)} 体检范围</div>
-        <h2 class="cell-title">三项检查，逐条给出结论</h2>
-      </div>
-    </div>
+  const infoCard = `<section class="card card-pad check-info">
+    ${cardHeadHTML({ icon: 'list', title: '体检范围', sub: '三项检查，逐条给出结论' })}
     <div class="check-list">
-      <div class="check-item"><span class="check-ico">${ico('wifi', 18)}</span><div><b>TCP 443 延迟</b><span>逐条连接默认地址与 hosts 现有记录，记录响应耗时。</span></div></div>
-      <div class="check-item"><span class="check-ico">${ico('shield', 18)}</span><div><b>TLS 证书链 / 域名 / 有效期</b><span>严格校验证书链、域名匹配与有效期，异常会给出原因。</span></div></div>
-      <div class="check-item"><span class="check-ico">${ico('zap', 18)}</span><div><b>下载类域名测速</b><span>证书通过且有可用资源路径时，额外测量下载吞吐。</span></div></div>
+      <div class="check-item"><span class="check-ico">${ico('wifi', 17)}</span><div><b>TCP 443 延迟</b><span>逐条连接默认地址与 hosts 现有记录，记录响应耗时。</span></div></div>
+      <div class="check-item"><span class="check-ico">${ico('shield', 17)}</span><div><b>TLS 证书链 / 域名 / 有效期</b><span>严格校验证书链、域名匹配与有效期，异常会给出原因。</span></div></div>
+      <div class="check-item"><span class="check-ico">${ico('zap', 17)}</span><div><b>下载类域名测速</b><span>证书通过且有可用资源路径时，额外测量下载吞吐。</span></div></div>
     </div>
   </section>`;
 
-  let resultHtml = '';
-  if (r) {
-    const chips = `<span class="badge ok">可用 ${r.ok} 条</span><span class="badge bad">异常 ${r.bad} 条</span><span class="badge muted">连不上 ${r.dead} 条</span><span class="badge warn">取证书超时 ${r.timeout} 条</span>`;
-    const missingSet = new Set((r.missing || []).map((e) => e.domain + '|' + e.ip));
-    const rows = (r.rows || []).map((row) => {
-      const miss = missingSet.has(row.domain + '|' + row.ip);
-      return `<tr class="${miss ? 'missing' : ''}">
-        <td class="domain-cell">${esc(row.domain)}</td>
-        <td class="ip-cell">${esc(row.ip)}</td>
-        <td><span class="badge ${row.source === '内置' ? 'info' : 'muted'}">${esc(row.source)}</span></td>
-        <td class="num ${latClass(row.ms)}">${row.ms != null ? `${row.ms}ms` : '不通'}</td>
-        <td>${certStateBadge(row)}</td>
-        <td class="num">${row.kbps ? fmtKbps(row.kbps) : '<span class="muted">—</span>'}</td>
-        <td class="dim">${miss ? '<span class="badge info">hosts 中缺失 · 可补入</span>' : esc(row.note || '')}</td>
-      </tr>`;
-    }).join('');
-    const adviceCls = (r.bad || r.dead) ? 'warn' : (r.missing?.length ? 'info' : 'ok');
-    const abnormal = (r.bad || 0) + (r.dead || 0) + (r.timeout || 0);
-    resultHtml = `<section class="card bento-cell summary-card bento-w2">
-        <div class="bento-head">
-          <div>
-            <div class="cell-kicker">${ico('pulse', 14)} 体检结果</div>
-            <h2 class="cell-title">${r.ok} 条可用 · ${abnormal} 条异常</h2>
-          </div>
-          <span class="summary-time">${esc(r.generatedAt || '')}</span>
-        </div>
-        <div class="def-summary">${chips}</div>
-        <div class="summary-txt">报告已保存到 default-check.txt</div>
-        ${r.missing?.length ? `<div class="callout-row"><button class="btn btn-primary" data-action="apply-missing" ${running ? 'disabled' : ''}>${ico('save', 16)} 把 ${r.missing.length} 条通过检查的内置记录写入 hosts</button><span class="muted callout-note">只会新增缺失记录，不会删除现有条目</span></div>` : ''}
-      </section>
-      <div class="banner ${adviceCls} bento-cell bento-w2 advice-card">${ico('info', 20)}<div>${esc(r.advice || '')}</div></div>
-      <section class="card bento-cell bento-w4 defaults-table-card">
-        <div class="card-head">
-          <div><div class="card-title">${ico('list', 17, 'ct-ico')} 逐条体检明细</div><div class="card-sub">默认地址与 hosts 现有记录合并检查，缺失项会单独标注</div></div>
-        </div>
-        <div class="table-wrap">
-          <table class="tbl def-table">
-            <thead><tr><th>域名</th><th>IP</th><th>来源</th><th>延迟</th><th>证书</th><th>下载速度</th><th>说明</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>
-      </section>`;
+  const consoleEmpty = `<div class="console-empty-state">
+      <span class="ces-ico">${ico('pulse', 22)}</span>
+      <b>体检日志会实时显示在这里</b>
+      <span>点击上方「开始体检」，逐条检查 hosts 现有记录与内置默认地址的延迟、证书与下载速度。</span>
+    </div>`;
+
+  if (!r) {
+    return `<div class="page defaults-page">
+      ${actionCardHTML()}
+      ${lead}
+      <div class="page-body defaults-idle-body">
+        ${infoCard}
+        ${consoleHTML(state.log, { title: 'engine · 体检日志', cls: 'fill-console', empty: consoleEmpty })}
+      </div>
+    </div>`;
   }
-  return `<div class="page bento">
+
+  const chips = `<span class="badge ok">可用 ${r.ok} 条</span><span class="badge bad">异常 ${r.bad} 条</span><span class="badge muted">连不上 ${r.dead} 条</span><span class="badge warn">取证书超时 ${r.timeout} 条</span>`;
+  const missingSet = new Set((r.missing || []).map((e) => e.domain + '|' + e.ip));
+  const rows = (r.rows || []).map((row) => {
+    const miss = missingSet.has(row.domain + '|' + row.ip);
+    return `<tr class="${miss ? 'missing' : ''}">
+      <td class="domain-cell">${esc(row.domain)}</td>
+      <td class="ip-cell">${esc(row.ip)}</td>
+      <td><span class="badge ${row.source === '内置' ? 'info' : 'muted'}">${esc(row.source)}</span></td>
+      <td class="num ${latClass(row.ms)}">${row.ms != null ? `${row.ms}ms` : '不通'}</td>
+      <td>${certStateBadge(row)}</td>
+      <td class="num">${row.kbps ? fmtKbps(row.kbps) : '<span class="muted">—</span>'}</td>
+      <td class="dim">${miss ? '<span class="badge info">hosts 中缺失 · 可补入</span>' : esc(row.note || '')}</td>
+    </tr>`;
+  }).join('');
+  const adviceCls = (r.bad || r.dead || r.timeout) ? 'warn' : (r.missing?.length ? 'info' : 'ok');
+  const abnormal = (r.bad || 0) + (r.dead || 0) + (r.timeout || 0);
+  const needRescan = abnormal > 0;
+  const missingN = r.missing?.length || 0;
+  const hasAction = state.action?.page === 'defaults';
+  const adviceActions = needRescan
+    ? `<button class="btn btn-primary btn-sm" data-action="nav" data-page="scan">${ico('refresh', 14)} 去检测台重新检测</button>
+       <button class="btn btn-ghost btn-sm" data-action="nav" data-page="recommend">${ico('list', 14)} 前往推荐清单修改 hosts ${ico('arrowRight', 13)}</button>`
+    : missingN
+      ? `<button class="btn btn-primary btn-sm" data-action="nav" data-page="recommend">${ico('list', 14)} 前往推荐清单修改 hosts ${ico('arrowRight', 13)}</button>
+         <button class="btn btn-ghost btn-sm" data-action="apply-missing" ${running ? 'disabled' : ''}>${ico('save', 14)} 补入 ${missingN} 条缺失记录</button>`
+      : `<button class="btn btn-ghost btn-sm" data-action="nav" data-page="recommend">${ico('list', 14)} 查看推荐清单</button>`;
+
+  const resLead = leadHTML({
+    tone: adviceCls, icon: abnormal ? 'alert' : 'checkCircle',
+    title: `${r.ok} 条可用 · ${abnormal} 条异常`,
+    sub: `${esc(r.generatedAt || '')}${r.generatedAt ? ' · ' : ''}报告已保存到 default-check.txt`,
+    meta: `${chips}${missingN ? `<span class="lead-meta-txt">另有 ${missingN} 条内置记录未写入 hosts</span>` : ''}`,
+    actions: `${missingN ? `<button class="btn btn-primary btn-sm" data-action="apply-missing" ${running ? 'disabled' : ''}>${ico('save', 14)} 补入 ${missingN} 条缺失记录</button>` : ''}
+      <button class="btn btn-ghost btn-sm" data-action="check-defaults" ${busy ? 'disabled' : ''}>${ico('refresh', 14)} 重新体检</button>`,
+  });
+
+  const adviceCard = `<div class="banner ${adviceCls} advice-card defaults-advice">
+    ${ico('info', 18)}
+    <div class="advice-body">
+      <div class="advice-txt">${esc(r.advice || '')}</div>
+      <div class="advice-actions">${adviceActions}</div>
+    </div>
+  </div>`;
+
+  const tableCard = `<section class="card card-pad fill-card defaults-table-card">
+    ${cardHeadHTML({ icon: 'list', title: '逐条体检明细', sub: '默认地址与 hosts 现有记录合并检查，缺失项会单独标注' })}
+    <div class="table-wrap">
+      <table class="tbl def-table">
+        <thead><tr><th>域名</th><th>IP</th><th>来源</th><th>延迟</th><th>证书</th><th>下载速度</th><th>说明</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </section>`;
+
+  const logLines = state.log || [];
+  const logDetails = `<details class="builtin defaults-log-details">
+    <summary>${ico('terminal', 14)} 查看体检日志（${logLines.length} 行）</summary>
+    <div class="builtin-body">${logLines.length
+      ? logLines.map((l) => `<div class="log-line ${logClass(l)}">${esc(l) || ' '}</div>`).join('')
+      : '<div class="log-line l-dim">本次体检没有日志输出</div>'}</div>
+  </details>`;
+
+  return `<div class="page defaults-page has-result">
     ${actionCardHTML()}
-    ${cta}
-    ${infoCard}
-    ${resultHtml}
-    ${consoleHTML(state.log, { title: 'engine · 体检日志', cls: 'bento-w4' })}
+    ${hasAction ? '' : resLead}
+    ${hasAction ? '' : adviceCard}
+    ${tableCard}
+    ${hasAction ? '' : logDetails}
   </div>`;
 }
 
@@ -901,14 +1192,17 @@ function settingsView() {
   const st = state.st;
   if (!st) return `<div class="page">${loadingCard()}</div>`;
   const domains = st.domains || [];
+  const v6On = st.ipv6Available !== false;
   const manual = st.v6Seeds || [];
   const builtin = st.builtinV6 || [];
   const seed = state.seed;
   const speed = state.speed;
   const dns = state.dns;
-  const dnsRows = dns.results[dns.family];
+  const dnsFamily = v6On ? dns.family : 4;
+  const dnsRows = dns.results[dnsFamily];
 
   const egressBadge = state.egress === true ? '<span class="badge ok">IPv6 出口可用</span>' : state.egress === false ? '<span class="badge bad">IPv6 出口不可用</span>' : '<span class="badge muted">出口未探测</span>';
+  const egressBtn = `<button class="btn btn-ghost btn-sm" data-action="test-egress" ${state.egressBusy ? 'disabled' : ''}>${state.egressBusy ? '<span class="spinner sm"></span> 探测中…' : `${ico('wifi', 14)} 重新探测 IPv6 出口`}</button>`;
 
   const manualList = manual.length
     ? `<div class="seed-list">${manual.map((s) => `<div class="seed-item">
@@ -937,13 +1231,13 @@ function settingsView() {
     </div>` : '';
 
   const dnsBody = dnsRows
-    ? (dnsRows.length ? `<div class="table-wrap" style="max-height:280px"><table class="tbl probe-tbl"><thead><tr><th>服务器</th><th>状态</th><th>耗时</th><th>返回地址</th></tr></thead><tbody>${dnsRows.map((p) => `<tr>
+    ? (dnsRows.length ? `<div class="table-wrap"><table class="tbl probe-tbl"><thead><tr><th>服务器</th><th>状态</th><th>耗时</th><th>返回地址</th></tr></thead><tbody>${dnsRows.map((p) => `<tr>
         <td class="ip-cell">${esc(p.server)}</td>
         <td>${p.ok ? '<span class="badge ok">OK</span>' : '<span class="badge bad">超时 / 失败</span>'}</td>
         <td class="num dim">${p.ok ? `${p.ms} ms` : '—'}</td>
         <td class="ip-cell" style="font-weight:400">${p.ips?.length ? esc(p.ips.slice(0, 2).join(', ')) : '<span class="muted">无记录</span>'}</td>
       </tr>`).join('')}</tbody></table></div>` : '<div class="muted" style="font-size:12.5px">没有结果</div>')
-    : `<div class="muted" style="font-size:12.5px">用内置 ${dns.family === 6 ? 'IPv6' : 'IPv4'} DNS 查询 <span class="mono">dns.alidns.com</span> 的 ${dns.family === 6 ? 'AAAA' : 'A'} 记录，检验哪些 DNS 在当前网络下可用。</div>`;
+    : `<div class="muted" style="font-size:12.5px">用内置 ${dnsFamily === 6 ? 'IPv6' : 'IPv4'} DNS 查询 <span class="mono">dns.alidns.com</span> 的 ${dnsFamily === 6 ? 'AAAA' : 'A'} 记录，检验哪些 DNS 在当前网络下可用。</div>`;
 
   const kv = [
     ['数据目录', st.paths.base],
@@ -956,16 +1250,12 @@ function settingsView() {
     ['体检报告', st.paths.defaultReport],
   ];
 
-  return `<div class="page bento">
-    <div class="settings-grid">
-      <section class="panel bento-cell">
-        <div class="panel-head">
-          <div class="panel-ico violet">${ico('globe', 18)}</div>
-          <div style="flex:1;min-width:0"><div class="panel-title">IPv6 手填候选</div><div class="panel-sub">动态发现失败时作为兜底，也会和内置候选一起参与检测。只接受全局单播地址，不支持 fe80:: / fc00:: / ::1。</div></div>
-        </div>
+  const ipv6Panel = v6On
+    ? `<section class="card card-pad fill-card panel">
+        ${cardHeadHTML({ icon: 'globe', title: 'IPv6 手填候选', sub: '动态发现失败时作为兜底，也会和内置候选一起参与检测。只接受全局单播地址，不支持 fe80:: / fc00:: / ::1。' })}
         <div class="row wrap">
           ${egressBadge}
-          <button class="btn btn-ghost btn-sm" data-action="test-egress" ${state.egressBusy ? 'disabled' : ''}>${state.egressBusy ? '<span class="spinner sm"></span> 探测中…' : `${ico('wifi', 14)} 探测 IPv6 出口`}</button>
+          ${egressBtn}
         </div>
         <div class="form-row">
           <select class="select grow" id="seed-domain">${domains.map((d) => `<option value="${esc(d.domain)}">${esc(d.domain)} · ${esc(d.role)}</option>`).join('')}</select>
@@ -980,13 +1270,18 @@ function settingsView() {
           <summary>${ico('layers', 14)} 内置 IPv6 兜底地址（${builtin.length} 条）</summary>
           <div class="builtin-body">${builtin.map((b) => `<div class="seed-item" style="padding:6px 10px"><span class="seed-ip">${esc(b.ip)}</span><span class="seed-domain">${esc(b.domain)}</span></div>`).join('')}</div>
         </details>
-      </section>
-
-      <section class="panel bento-cell">
-        <div class="panel-head">
-          <div class="panel-ico">${ico('zap', 18)}</div>
-          <div style="flex:1;min-width:0"><div class="panel-title">cloud 测速路径</div><div class="panel-sub">一般不用设置。只有自动测速找不到大文件时，才需要手动填写 cloud.nikke-kr.com 上的资源路径（例如补包分片或 catalog.ndb）。</div></div>
+      </section>`
+    : `<section class="card card-pad fill-card panel">
+        ${cardHeadHTML({ icon: 'globe', title: 'IPv6 手填候选', sub: '本机没有检测到可用的 IPv6 出口，已自动禁用 IPv6 候选测试、动态 IPv6 发现与 IPv6 DNS 诊断。' })}
+        <div class="row wrap">
+          ${egressBadge}
+          ${egressBtn}
         </div>
+        <div class="muted" style="font-size:12.5px">如果稍后接入了 IPv6 网络，点击「重新探测 IPv6 出口」即可自动恢复这些功能；当前检测与写入只使用 IPv4。</div>
+      </section>`;
+
+  const speedPanel = `<section class="card card-pad fill-card panel">
+        ${cardHeadHTML({ icon: 'zap', title: 'cloud 测速路径', sub: '一般不用设置。只有自动测速找不到大文件时，才需要手动填写 cloud.nikke-kr.com 上的资源路径（例如补包分片或 catalog.ndb）。' })}
         <div class="seed-result">
           <div class="sr-head">${ico('info', 15)} 当前缓存：${st.speedCache ? '<span class="badge ok">已设置</span>' : '<span class="badge muted">未设置 · 自动探测</span>'}</div>
           ${st.speedCache ? `<div class="mono path-line" style="font-size:11.5px">${esc(st.speedCache)}</div>` : '<div class="muted" style="font-size:12px">检测时会自动从游戏日志、官方清单与补包分片中寻找可用样本。</div>'}
@@ -1000,50 +1295,57 @@ function settingsView() {
           <button class="btn btn-ghost" data-action="clear-speed" ${!st.speedCache || speed.busy ? 'disabled' : ''}>${ico('trash', 14)} 清除缓存</button>
         </div>
         ${speedResult}
-      </section>
+      </section>`;
 
-      <section class="panel bento-cell">
-        <div class="panel-head">
-          <div class="panel-ico green">${ico('wifi', 18)}</div>
-          <div style="flex:1;min-width:0"><div class="panel-title">内置 DNS 诊断</div><div class="panel-sub">检测时所有 DNS 查询并行进行，失败或被污染的服务器会被临时跳过。这里可以单独测试各服务器响应。</div></div>
-        </div>
+  const dnsPanel = `<section class="card card-pad fill-card panel">
+        ${cardHeadHTML({ icon: 'wifi', title: '内置 DNS 诊断', sub: '检测时所有 DNS 查询并行进行，失败或被污染的服务器会被临时跳过。这里可以单独测试各服务器响应。' })}
         <div class="row wrap">
           <div class="dns-tabs">
-            <button class="dns-tab ${dns.family === 4 ? 'active' : ''}" data-action="dns-tab" data-family="4">IPv4 DNS · ${st.dnsIPv4Count} 台</button>
-            <button class="dns-tab ${dns.family === 6 ? 'active' : ''}" data-action="dns-tab" data-family="6">IPv6 DNS · ${st.dnsIPv6Count} 台</button>
+            <button class="dns-tab ${dnsFamily === 4 ? 'active' : ''}" data-action="dns-tab" data-family="4">IPv4 DNS · ${st.dnsIPv4Count} 台</button>
+            ${v6On ? `<button class="dns-tab ${dnsFamily === 6 ? 'active' : ''}" data-action="dns-tab" data-family="6">IPv6 DNS · ${st.dnsIPv6Count} 台</button>` : ''}
           </div>
           <button class="btn btn-ghost btn-sm" data-action="test-dns" ${dns.busy ? 'disabled' : ''}>${dns.busy ? '<span class="spinner sm"></span> 查询中…' : `${ico('play', 13)} 开始测试`}</button>
           <span class="muted" style="font-size:11.5px;margin-left:auto">DoH × ${st.dohCount}（doh.pub）</span>
         </div>
         ${dnsBody}
-      </section>
+      </section>`;
 
-      <section class="panel bento-cell">
-        <div class="panel-head">
-          <div class="panel-ico pink">${ico('folder', 18)}</div>
-          <div style="flex:1;min-width:0"><div class="panel-title">环境与文件</div><div class="panel-sub">所有数据保存在程序所在目录，移动工具前请连同 backup 与配置文件一起保留。hosts 路径可用环境变量 NIKKE_TOOL_HOSTS 覆盖。</div></div>
-        </div>
+  const filesPanel = `<section class="card card-pad fill-card panel">
+        ${cardHeadHTML({ icon: 'folder', title: '环境与文件', sub: '所有数据保存在程序所在目录，移动工具前请连同 backup 与配置文件一起保留。hosts 路径可用环境变量 NIKKE_TOOL_HOSTS 覆盖。' })}
         <div class="kv-list">
           ${kv.map(([k, v]) => `<div class="kv"><span class="k">${k}</span><span class="v" title="${esc(v)}">${esc(v)}</span><button class="mini-link" data-action="copy" data-text="${esc(v)}">${ico('copy', 12)} 复制</button></div>`).join('')}
         </div>
         <div class="row wrap">
           <button class="btn btn-ghost btn-sm" data-action="open-dir">${ico('folder', 14)} 打开数据目录</button>
           <button class="btn btn-ghost btn-sm" data-action="copy" data-text="https://github.com/sa-yuki/nikke-hosts-studio">${ico('external', 14)} 项目主页</button>
+          <button class="btn btn-ghost btn-sm" data-action="copy" data-text="https://github.com/beijie318/nikke-hosts-tool" title="本项目基于 beijie318/nikke-hosts-tool 的设计，使用 Go + Wails 重写">${ico('external', 14)} 设计来源</button>
           <span class="muted" style="font-size:11.5px;margin-left:auto">NIKKE Hosts Studio v${esc(st.version)} · Go + Wails</span>
         </div>
-      </section>
+      </section>`;
+
+  const tabs = [
+    { id: 'ipv6', label: 'IPv6 候选', icon: 'globe', html: ipv6Panel },
+    { id: 'speed', label: 'cloud 测速路径', icon: 'zap', html: speedPanel },
+    { id: 'dns', label: '内置 DNS 诊断', icon: 'wifi', html: dnsPanel },
+    { id: 'files', label: '环境与文件', icon: 'folder', html: filesPanel },
+  ];
+  const activeTab = tabs.find((t) => t.id === state.settingsTab) || tabs[0];
+  return `<div class="page settings-page">
+    <div class="settings-tabs" role="tablist" aria-label="高级设置分类">
+      ${tabs.map((t) => `<button class="settings-tab ${t.id === activeTab.id ? 'active' : ''}" data-action="settings-tab" data-tab="${t.id}" role="tab" aria-selected="${t.id === activeTab.id ? 'true' : 'false'}">${ico(t.icon, 15)} ${esc(t.label)}</button>`).join('')}
     </div>
+    <div class="settings-body">${activeTab.html}</div>
   </div>`;
 }
 
 function loadingCard() {
-  return `<div class="card bento-cell bento-w4 loading-card"><div class="empty"><span class="spinner"></span><b>正在读取本地状态…</b></div></div>`;
+  return `<div class="card card-pad loading-card"><div class="empty"><span class="spinner"></span><b>正在读取本地状态…</b></div></div>`;
 }
 
 /* ============================================================
    Render
    ============================================================ */
-const VIEWS = { scan: scanView, recommend: recommendView, hosts: hostsView, backups: backupsView, defaults: defaultsView, settings: settingsView };
+const VIEWS = { scan: scanView, config: configView, recommend: recommendView, hosts: hostsView, backups: backupsView, defaults: defaultsView, settings: settingsView };
 
 function render() {
   const animate = state.renderedPage !== state.page;
@@ -1052,9 +1354,12 @@ function render() {
   renderTopbar();
   const view = document.getElementById('view');
   const scroll = animate ? 0 : view.scrollTop;
+  const groupScroll = document.querySelector('.domain-groups')?.scrollTop || 0;
   view.innerHTML = (VIEWS[state.page] || scanView)();
   view.firstElementChild?.classList.toggle('enter', animate);
   view.scrollTop = scroll;
+  const nextGroups = document.querySelector('.domain-groups');
+  if (nextGroups && groupScroll) nextGroups.scrollTop = groupScroll;
   scrollLogsBottom();
 }
 
@@ -1085,8 +1390,9 @@ function updateLive() {
 function appendLog(line) {
   const body = document.getElementById('log-body');
   if (!body) return;
-  const empty = body.querySelector('.console-empty');
+  const empty = body.querySelector('.console-empty, .console-empty-state');
   if (empty) empty.remove();
+  body.classList.remove('is-empty');
   const span = document.createElement('span');
   span.className = 'log-line ' + logClass(line);
   span.textContent = line || ' ';
@@ -1099,21 +1405,25 @@ function appendLog(line) {
 /* ============================================================
    Toast / Modal
    ============================================================ */
-function toast(message, tone = 'info', ms = 3400) {
+function toast(message, tone = 'info', ms = 3400, action = null) {
   const root = document.getElementById('toast-root');
   const el = document.createElement('div');
-  el.className = `toast ${tone}`;
+  el.className = `toast ${tone}${action ? ' has-action' : ''}`;
   const iconName = tone === 'ok' ? 'checkCircle' : tone === 'warn' ? 'alert' : tone === 'error' ? 'alert' : 'info';
-  el.innerHTML = `${ico(iconName, 17)}<span>${esc(message)}</span>`;
+  const actionHtml = action
+    ? `<button class="toast-act" data-action="${esc(action.action || 'nav')}"${action.page ? ` data-page="${esc(action.page)}"` : ''}>${esc(action.label)}${ico('arrowRight', 13)}</button>`
+    : '';
+  el.innerHTML = `${ico(iconName, 17)}<span>${esc(message)}</span>${actionHtml}`;
+  if (action) el.querySelector('.toast-act')?.addEventListener('click', () => el.remove());
   root.appendChild(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, ms);
 }
 
-function openModal({ icon = 'info', tone = '', title = '', sub = '', body = '', confirmText = '确认', cancelText = '取消', confirmTone = 'primary', onConfirm = null }) {
+function openModal({ icon = 'info', tone = '', title = '', sub = '', body = '', confirmText = '确认', cancelText = '取消', confirmTone = 'primary', onConfirm = null, cls = '' }) {
   state.modalConfirm = onConfirm;
   const root = document.getElementById('overlay-root');
   root.innerHTML = `<div class="modal-mask" data-action="modal-mask">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal${cls ? ` ${cls}` : ''}" role="dialog" aria-modal="true">
       <div class="modal-head">
         <div class="modal-ico ${tone}">${ico(icon, 20)}</div>
         <div style="min-width:0"><div class="modal-title">${esc(title)}</div>${sub ? `<div class="modal-sub">${esc(sub)}</div>` : ''}</div>
@@ -1130,6 +1440,7 @@ function openModal({ icon = 'info', tone = '', title = '', sub = '', body = '', 
 
 function closeModal() {
   state.modalConfirm = null;
+  state.backupPreview = null;
   document.getElementById('overlay-root').innerHTML = '';
 }
 
@@ -1140,6 +1451,133 @@ function entriesPreview(entries) {
   return `<div class="confirm-box">${items.join('')}</div>`;
 }
 
+/* ---------- 历史 hosts 备份预览 ---------- */
+function backupDiffHTML(diff) {
+  const added = diff?.added || [];
+  const removed = diff?.removed || [];
+  const changed = diff?.changed || [];
+  const same = diff?.same || [];
+  if (!added.length && !removed.length && !changed.length) {
+    return `<div class="bp-diff same">
+      <span class="bp-diff-ico">${ico('checkCircle', 19)}</span>
+      <div class="bp-diff-copy">
+        <b>恢复后 NIKKE 记录与当前 hosts 一致</b>
+        <span>备份中的 ${same.length} 个域名地址与当前完全相同；恢复仍会替换整个 hosts 文件。</span>
+      </div>
+    </div>`;
+  }
+  const rowHTML = (badgeCls, label, it, ips) => `<div class="bp-diff-row">
+      <span class="badge ${badgeCls}">${label}</span>
+      <span class="bp-diff-domain">${esc(it.domain)}</span>
+      <span class="bp-diff-ips">${ips}</span>
+    </div>`;
+  const rows = [];
+  for (const it of changed) {
+    rows.push(rowHTML('warn', '变更', it,
+      `<code>${esc((it.before || []).join(', '))}</code>${ico('arrowRight', 12)}<code>${esc((it.after || []).join(', '))}</code>`));
+  }
+  for (const it of added) {
+    rows.push(rowHTML('ok', '新增', it, `<code>${esc((it.after || []).join(', '))}</code>`));
+  }
+  for (const it of removed) {
+    rows.push(rowHTML('muted', '移除', it, `<code>${esc((it.before || []).join(', '))}</code>`));
+  }
+  const total = changed.length + added.length + removed.length;
+  const footParts = [];
+  if (total > 3) footParts.push(`共 ${total} 个域名有差异，可在上方列表滚动查看`);
+  if (same.length) footParts.push(`其余 ${same.length} 个域名保持一致`);
+  footParts.push('恢复会替换整个 hosts 文件');
+  return `<div class="bp-diff">
+    <div class="bp-diff-head">
+      <span class="bp-diff-title">${ico('layers', 14)} 恢复后相对当前 hosts 的变化</span>
+      <span class="bp-diff-chips">
+        ${changed.length ? `<span class="badge warn">变更 ${changed.length}</span>` : ''}
+        ${added.length ? `<span class="badge ok">新增 ${added.length}</span>` : ''}
+        ${removed.length ? `<span class="badge muted">移除 ${removed.length}</span>` : ''}
+      </span>
+    </div>
+    <div class="bp-diff-list">${rows.join('')}</div>
+    <div class="bp-diff-foot">${footParts.join(' · ')}</div>
+  </div>`;
+}
+
+function backupRecordsHTML(records) {
+  if (!records.length) {
+    return `<div class="bp-empty">${ico('server', 22)}<b>这份备份里没有 NIKKE 相关记录</b><span>恢复后当前 hosts 中的 NIKKE 记录会被移除，其它行仍按备份内容原样还原。</span></div>`;
+  }
+  const groups = groupByIP(records).sort((a, b) => b.domains.length - a.domains.length || a.family - b.family || a.ip.localeCompare(b.ip));
+  return `<div class="srv-list bp-records">${groups.map((g) => `<div class="srv-group">
+      <div class="srv-group-head">
+        <span class="badge v${g.family}">IPv${g.family}</span>
+        <span class="srv-ip">${esc(g.ip)}</span>
+        <span class="srv-count">${g.domains.length} 个域名</span>
+      </div>
+      <div class="srv-group-rows">${g.entries.map((r) => `<div class="srv-row"><span class="srv-row-domain">${esc(r.domain)}</span></div>`).join('')}</div>
+    </div>`).join('')}</div>`;
+}
+
+function backupRawHTML(p) {
+  const lines = p.lines || [];
+  if (!lines.length) {
+    return `<div class="bp-empty">${ico('terminal', 22)}<b>备份文件为空</b><span>这份备份没有任何内容，恢复后 hosts 也会变成空文件。</span></div>`;
+  }
+  const body = lines.map((l, i) => {
+    const isComment = l.trim().startsWith('#');
+    const isNikke = !isComment && /nikke/i.test(l);
+    return `<div class="raw-line${isNikke ? ' is-nikke' : ''}${isComment ? ' is-comment' : ''}"><span class="raw-no">${i + 1}</span><span>${esc(l) || ' '}</span></div>`;
+  }).join('');
+  return `<div class="bp-raw">${body}</div>
+    ${p.truncated ? `<div class="bp-trunc">${ico('info', 13)} 仅预览前 ${lines.length} 行，备份共 ${p.totalLines || 0} 行</div>` : ''}`;
+}
+
+function openPreviewModal() {
+  const p = state.backupPreview;
+  if (!p) return;
+  const tab = state.previewTab === 'raw' ? 'raw' : 'records';
+  const records = p.records || [];
+  const v4 = records.filter((r) => r.family !== 6).length;
+  const v6 = records.filter((r) => r.family === 6).length;
+  const diff = p.diff || { added: [], removed: [], changed: [], same: [] };
+  const diffCount = (diff.changed?.length || 0) + (diff.added?.length || 0) + (diff.removed?.length || 0);
+  const stats = `<div class="bp-stats">
+    <div class="bp-stat"><span>备份大小</span><b>${fmtSize(p.size || 0)}</b></div>
+    <div class="bp-stat"><span>内容行数</span><b>${p.totalLines || 0} 行</b></div>
+    <div class="bp-stat"><span>NIKKE 记录</span><b>${records.length} 条${records.length ? `<small>v4 ${v4} · v6 ${v6}</small>` : ''}</b></div>
+    <div class="bp-stat"><span>相对当前 hosts</span><b class="${diffCount ? 'warn' : 'ok'}">${diffCount ? `${diffCount} 个域名有差异` : '与当前一致'}</b></div>
+  </div>`;
+  const pathLine = `<div class="bp-path">${ico('folder', 13)}<code title="${esc(p.path || '')}">${esc(p.path || '')}</code>
+    <button class="link-btn" data-action="copy" data-text="${esc(p.path || '')}">${ico('copy', 12)} 复制路径</button></div>`;
+  const tabs = `<div class="bp-tabs" role="tablist" aria-label="备份预览内容">
+    <button class="bp-tab ${tab === 'records' ? 'active' : ''}" data-action="preview-tab" data-tab="records" role="tab" aria-selected="${tab === 'records'}">${ico('server', 13)} NIKKE 记录 <span class="bp-tab-count">${records.length}</span></button>
+    <button class="bp-tab ${tab === 'raw' ? 'active' : ''}" data-action="preview-tab" data-tab="raw" role="tab" aria-selected="${tab === 'raw'}">${ico('terminal', 13)} 原始内容 <span class="bp-tab-count">${p.totalLines || 0} 行</span></button>
+  </div>`;
+  const pane = tab === 'raw' ? backupRawHTML(p) : backupRecordsHTML(records);
+  const body = `${stats}${pathLine}${backupDiffHTML(diff)}${tabs}<div class="bp-pane" role="tabpanel">${pane}</div>`;
+  openModal({
+    icon: 'eye', title: '备份预览', sub: `${p.time || ''} · ${p.name || ''}`,
+    body, cls: 'modal-preview',
+    cancelText: '关闭', confirmText: '恢复此备份', confirmTone: 'danger',
+    onConfirm: () => { closeModal(); openRestoreModal(p.name); },
+  });
+}
+
+async function openBackupPreview(name) {
+  if (!name) return;
+  const seq = ++state.previewSeq;
+  state.previewBusy = name;
+  try {
+    const data = await api.previewBackup(name);
+    if (seq !== state.previewSeq) return;
+    state.backupPreview = data;
+    state.previewTab = 'records';
+    openPreviewModal();
+  } catch (e) {
+    if (seq === state.previewSeq) toast('预览失败：' + (e?.message || e), 'error');
+  } finally {
+    if (seq === state.previewSeq) state.previewBusy = null;
+  }
+}
+
 /* ============================================================
    Actions
    ============================================================ */
@@ -1148,11 +1586,18 @@ async function refreshState(silent = true) {
     const st = await api.getState();
     const first = !state.st;
     state.st = st;
+    if (typeof st.ipv6Available === 'boolean') state.egress = st.ipv6Available;
+    if (st.ipv6Available === false) {
+      if (state.dns.family === 6) state.dns.family = 4;
+    }
     if (first) {
       state.scanReq.mode = st.mode || 'auto';
       state.scanReq.domains = new Set((st.domains || []).map((d) => d.domain));
     } else if (!state.scanning) {
       state.scanReq.mode = st.mode || state.scanReq.mode;
+    }
+    if (st.ipv6Available === false && (state.scanReq.mode === 'ipv6' || state.scanReq.mode === 'both')) {
+      state.scanReq.mode = 'ipv4';
     }
     if (!silent) toast('本地状态已刷新', 'ok', 1800);
     return st;
@@ -1180,6 +1625,7 @@ async function startScan() {
   state.resultOrder = [];
   state.target = null; state.assetInfo = null;
   state.expanded = new Set();
+  state.selectedServer = null;
   state.log = [];
   state.action = null;
   state.progress = { percent: 0, message: '准备开始检测…', phase: '', domain: '' };
@@ -1197,7 +1643,12 @@ async function startScan() {
     state.scanning = false;
     if (state.demoExpand && state.demoExpand.length) { state.expanded = new Set(state.demoExpand); state.demoExpand = null; }
     state.progress = { percent: 100, message: res.message || '检测完成', phase: 'done', domain: '' };
-    toast(res.recommended ? '检测完成，推荐清单已更新' : '检测完成，但本轮没有可用地址', res.recommended ? 'ok' : 'warn');
+    toast(
+      res.recommended ? '检测完成，推荐清单已更新 · 前往推荐清单写入 hosts' : '检测完成，但本轮没有可用地址',
+      res.recommended ? 'ok' : 'warn',
+      res.recommended ? 8000 : 4200,
+      res.recommended ? { label: '去推荐清单修改 hosts', page: 'recommend' } : null,
+    );
     try { await refreshState(true); } catch (_) {}
     render();
   } catch (e) {
@@ -1235,18 +1686,47 @@ function openApplyModal() {
   });
 }
 
-async function runHostAction(page, waitingTitle, fn, okTitle) {
+function openClearHostsModal() {
+  const cur = state.st?.current || [];
+  if (!cur.length) { toast('hosts 中没有 NIKKE 记录', 'warn'); return; }
+  const doms = new Set(cur.map((c) => c.domain)).size;
+  const servers = new Set(cur.map((c) => c.ip)).size;
+  const rawCount = (state.st?.rawHostsLines || []).length;
+  const rawNote = rawCount > cur.length
+    ? `<div class="banner warn">${ico('terminal', 15)}<div>另有 <b>${rawCount - cur.length}</b> 行包含 nikke 字样但不是生效记录（例如整行注释 <code># ... nikke ...</code>），清空不会改动它们，可在「hosts 原始行」查看。</div></div>`
+    : '';
+  const body = `
+    <div>将删除 hosts 中 <b class="strong">${cur.length}</b> 条 NIKKE 记录（涉及 <b class="strong">${doms}</b> 个域名、<b class="strong">${servers}</b> 个服务器 IP）：</div>
+    ${entriesPreview(cur)}
+    <div class="banner danger">${ico('alert', 15)}<div>只移除包含 <b>nikke</b> 的 hosts 记录，其它网站 / 系统记录保持原样；多域名行里只摘掉 NIKKE 域名。清空前会自动完整备份 hosts，之后可在「备份恢复」里找回。</div></div>
+    ${rawNote}`;
+  openModal({
+    icon: 'trash', tone: 'danger', title: '一键清空 NIKKE hosts 配置？', sub: '删除通过本工具写入的 hosts 记录 · 修改前自动备份', body,
+    confirmText: `确认清空 ${cur.length} 条记录`, confirmTone: 'danger',
+    onConfirm: () => {
+      closeModal();
+      runHostAction('hosts', '正在请求管理员权限…', () => api.clearHosts(), 'NIKKE hosts 配置已清空', {
+        waitingMessage: '请在弹出的「用户账户控制」窗口点击【是】；清空完成后会自动刷新 DNS 缓存。',
+        cancelMessage: '你取消了授权，hosts 没有改动。',
+        okToast: { text: '清空前的 hosts 已自动备份，可在「备份恢复」里找回', action: { label: '去备份恢复', page: 'backups' } },
+      });
+    },
+  });
+}
+
+async function runHostAction(page, waitingTitle, fn, okTitle, opts = {}) {
   state.page = page;
-  state.action = { page, status: 'running', title: waitingTitle, message: '请在弹出的「用户账户控制」窗口点击【是】；如果没有弹窗，请检查任务栏。', log: [] };
+  state.action = { page, status: 'running', title: waitingTitle, message: opts.waitingMessage || '请在弹出的「用户账户控制」窗口点击【是】；如果没有弹窗，请检查任务栏。', log: [] };
   render();
   try {
     const res = await fn();
     if (res.ok) {
-      state.action = { page, status: 'ok', title: okTitle, message: res.message || '完成', log: res.log || [] };
-      toast(res.message || okTitle, 'ok');
+      const ok = opts.okMessage || res.message || '完成';
+      state.action = { page, status: 'ok', title: okTitle, message: ok, log: res.log || [] };
+      toast(ok, 'ok');
     } else if (res.cancelled) {
-      state.action = { page, status: 'cancelled', title: '已取消授权', message: res.message || '没有做任何修改。', log: res.log || [] };
-      toast(res.message || '已取消授权，没有写入', 'warn');
+      state.action = { page, status: 'cancelled', title: '已取消授权', message: res.message || opts.cancelMessage || '没有做任何修改。', log: res.log || [] };
+      toast(res.message || opts.cancelMessage || '已取消授权，没有写入', 'warn');
     } else {
       state.action = { page, status: 'warn', title: '操作未完成', message: res.message || '', log: res.log || [] };
       toast(res.message || '操作未完成', 'warn');
@@ -1258,6 +1738,9 @@ async function runHostAction(page, waitingTitle, fn, okTitle) {
   }
   try { await refreshState(true); } catch (_) {}
   render();
+  if (state.action?.status === 'ok' && opts.okToast) {
+    toast(opts.okToast.text, 'ok', 6000, opts.okToast.action || null);
+  }
   document.querySelector('.action-card')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
@@ -1268,6 +1751,9 @@ function openRestoreModal(name) {
     <div class="confirm-box">
       <div class="confirm-item">${ico('archive', 15)}<b class="strong">${esc(b.time)}</b><span class="muted mono">${esc(b.name)}</span></div>
       <div class="confirm-item muted">大小 ${fmtSize(b.size || 0)} · 路径 ${esc(b.path || '')}</div>
+    </div>
+    <div class="restore-preview-row">
+      <button class="link-btn" data-action="preview" data-name="${esc(b.name)}">${ico('eye', 13)} 先预览这份备份的内容与差异</button>
     </div>
     <div class="banner danger">${ico('alert', 15)}<div><b>恢复会用这份备份替换整个 hosts 文件。</b>备份之后添加或修改的其他域名记录也会一并丢失；如果还想保留，请先复制当前 hosts 文件。</div></div>`;
   openModal({
@@ -1288,7 +1774,12 @@ async function runCheckDefaults() {
   try {
     const res = await api.checkDefaults();
     state.defaults = res;
-    toast(res.summary || '体检完成', 'ok');
+    const needScan = !!(res.bad || res.dead || res.timeout);
+    toast(
+      needScan ? `${res.summary || '体检完成'} · 建议重新检测后到推荐清单写入 hosts` : `${res.summary || '体检完成'} · 下一步：前往推荐清单修改 hosts`,
+      'ok', 6000,
+      needScan ? { label: '去检测台重新检测', page: 'scan' } : { label: '去推荐清单修改 hosts', page: 'recommend' },
+    );
   } catch (e) {
     state.log.push('错误: ' + String(e?.message || e));
     toast('体检失败：' + (e?.message || e), 'error');
@@ -1313,6 +1804,7 @@ function openMissingModal() {
 
 async function addSeed() {
   if (state.seed.busy) return;
+  if (state.st?.ipv6Available === false) { toast('本机没有可用的 IPv6 出口，IPv6 候选功能已自动禁用', 'warn'); return; }
   const domainEl = document.getElementById('seed-domain');
   const ipEl = document.getElementById('seed-ip');
   const domain = domainEl?.value;
@@ -1368,6 +1860,7 @@ async function setSpeedPath(clear = false) {
 async function testDNS() {
   if (state.dns.busy) return;
   const family = state.dns.family;
+  if (family === 6 && state.st?.ipv6Available === false) { toast('本机没有可用的 IPv6 出口，IPv6 DNS 诊断已自动禁用', 'warn'); return; }
   state.dns.busy = true;
   render();
   try {
@@ -1384,8 +1877,10 @@ async function testEgress() {
   if (state.egressBusy) return;
   state.egressBusy = true; render();
   try {
-    state.egress = await api.testIPv6Egress();
-    toast(state.egress ? '本机 IPv6 出口可用' : '本机 IPv6 出口不可用（不影响 IPv4 检测）', state.egress ? 'ok' : 'warn');
+    const ok = await api.testIPv6Egress();
+    state.egress = ok;
+    try { await refreshState(true); } catch (_) {}
+    toast(ok ? '本机 IPv6 出口可用，相关功能已启用' : '本机 IPv6 出口不可用，IPv6 相关检测与功能已自动禁用', ok ? 'ok' : 'warn');
   } catch (e) { toast('探测失败：' + (e?.message || e), 'error'); } finally {
     state.egressBusy = false; render();
   }
@@ -1436,6 +1931,18 @@ function bindEvents() {
         render();
         break;
       }
+      case 'toggle-region': {
+        if (state.scanning) return;
+        const g = groupedDomains(state.st?.domains || []).find((x) => x.id === el.dataset.group);
+        if (!g) return;
+        const allOn = g.domains.every((d) => state.scanReq.domains.has(d.domain));
+        for (const d of g.domains) {
+          if (allOn) state.scanReq.domains.delete(d.domain);
+          else state.scanReq.domains.add(d.domain);
+        }
+        render();
+        break;
+      }
       case 'select-all':
         if (state.scanning) return;
         state.scanReq.domains = new Set((state.st?.domains || []).map((d) => d.domain));
@@ -1457,6 +1964,14 @@ function bindEvents() {
       case 'cancel':
         cancelScan();
         break;
+      case 'select-server': {
+        const ip = el.dataset.ip;
+        if (!ip || state.selectedServer === ip) break;
+        state.selectedServer = ip;
+        state.expanded = new Set();
+        render();
+        break;
+      }
       case 'toggle-cand': {
         const d = el.dataset.domain;
         if (state.expanded.has(d)) state.expanded.delete(d); else state.expanded.add(d);
@@ -1473,11 +1988,32 @@ function bindEvents() {
       case 'restore':
         openRestoreModal(el.dataset.name);
         break;
+      case 'clear-hosts':
+        openClearHostsModal();
+        break;
+      case 'preview':
+        openBackupPreview(el.dataset.name);
+        break;
+      case 'preview-tab':
+        if (state.backupPreview) {
+          state.previewTab = el.dataset.tab === 'raw' ? 'raw' : 'records';
+          openPreviewModal();
+        }
+        break;
       case 'dismiss-action':
         state.action = null; render();
         break;
       case 'theme':
         setTheme(el.dataset.theme);
+        break;
+      case 'win-min':
+        winRuntime()?.WindowMinimise?.();
+        break;
+      case 'win-max':
+        winToggleMaximise();
+        break;
+      case 'win-close':
+        winRuntime()?.Quit?.();
         break;
       case 'check-defaults':
         runCheckDefaults();
@@ -1499,6 +2035,10 @@ function bindEvents() {
         break;
       case 'dns-tab':
         state.dns.family = Number(el.dataset.family) === 6 ? 6 : 4;
+        render();
+        break;
+      case 'settings-tab':
+        state.settingsTab = el.dataset.tab || 'ipv6';
         render();
         break;
       case 'test-dns':
@@ -1595,6 +2135,7 @@ function applyDemoQuery() {
 }
 
 async function init() {
+  renderTitlebar();
   bindEvents();
   bindEngineEvents();
   applyTheme(state.theme);
@@ -1618,6 +2159,8 @@ async function init() {
       setTimeout(() => openApplyModal(), 60);
     } else if (q.get('modal') === 'restore') {
       setTimeout(() => openRestoreModal(state.st?.backups?.[0]?.name), 60);
+    } else if (q.get('modal') === 'preview') {
+      setTimeout(() => openBackupPreview(state.st?.backups?.[0]?.name), 60);
     }
   }
   if (isDemo && q && q.get('scroll')) {

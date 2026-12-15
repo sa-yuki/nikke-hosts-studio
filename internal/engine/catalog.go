@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +38,7 @@ var (
 	onlineChunkRangeRe = regexp.MustCompile(`^bytes 0-1023/([0-9]+)$`)
 	selectPathRe       = regexp.MustCompile(`<SelectPath>([^<]+)</SelectPath>`)
 	serialRe           = regexp.MustCompile(`^[0-9]{1,9}$`)
+	patchPathVerRe     = regexp.MustCompile(`^/prdenv/([0-9]+)-`)
 )
 
 // writeFileAtomic 先写临时文件再改名，避免半截文件。
@@ -116,8 +119,10 @@ func newVersionLookup(e *Engine, timeout time.Duration) *versionLookup {
 }
 
 type versionLookup struct {
-	e            *Engine
-	timeout      time.Duration
+	e        *Engine
+	timeout  time.Duration
+	cloudIPs []string // cloud.nikke-kr.com 候选地址，按优先级排列（最快在前）；为空时走系统解析
+
 	officialOnce sync.Once
 	officialVal  string
 	logsOnce     sync.Once
@@ -229,9 +234,25 @@ func (l *versionLookup) patchRoots() []patchRoot {
 	return out
 }
 
-// httpGetBytes 发起 GET 请求；自动重定向后的最终 URL 必须与原 URL 一致（与原实现一致）。
-func httpGetBytes(url string, headers map[string]string, timeout time.Duration, limit int64) ([]byte, error) {
-	client := &http.Client{Timeout: timeout}
+// cloudHTTPClient 返回把 host 的 TCP 连接固定到 ip 的 HTTP 客户端；TLS 仍按 host 校验证书。
+// ip 为空时按系统解析连接。
+func cloudHTTPClient(host, ip string, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: 6 * time.Second}
+	tr := &http.Transport{
+		ForceAttemptHTTP2: true,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if ip != "" {
+				if h, port, err := net.SplitHostPort(addr); err == nil && strings.EqualFold(h, host) {
+					addr = net.JoinHostPort(ip, port)
+				}
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+	}
+	return &http.Client{Timeout: timeout, Transport: tr}
+}
+
+func httpGetBytesWithClient(client *http.Client, url string, headers map[string]string, limit int64) ([]byte, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -252,6 +273,32 @@ func httpGetBytes(url string, headers map[string]string, timeout time.Duration, 
 		return nil, err
 	}
 	return data, nil
+}
+
+// httpGetBytes 发起 GET 请求；自动重定向后的最终 URL 必须与原 URL 一致（与原实现一致）。
+func httpGetBytes(url string, headers map[string]string, timeout time.Duration, limit int64) ([]byte, error) {
+	client := &http.Client{Timeout: timeout}
+	defer client.CloseIdleConnections()
+	return httpGetBytesWithClient(client, url, headers, limit)
+}
+
+// cloudGet 请求 cloud.nikke-kr.com 上的 URL；有候选地址时优先走最快的地址，失败再回退到系统解析。
+func (l *versionLookup) cloudGet(url string, headers map[string]string, timeout time.Duration, limit int64) ([]byte, error) {
+	if len(l.cloudIPs) == 0 || !strings.HasPrefix(url, CloudOrigin+"/") {
+		return httpGetBytes(url, headers, timeout, limit)
+	}
+	client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], timeout)
+	body, err := httpGetBytesWithClient(client, url, headers, limit)
+	client.CloseIdleConnections()
+	if err == nil {
+		return body, nil
+	}
+	return httpGetBytes(url, headers, timeout, limit)
+}
+
+// pathWorks 验证资源路径可用；有 cloud 候选地址时优先用最快的地址验证。
+func (l *versionLookup) pathWorks(path, host string) bool {
+	return l.e.pathWorksIPs(path, host, l.cloudIPs)
 }
 
 // fetchOfficialGameVersion 读取国际服 PC 正式分支的游戏版本，忽略预下载和启动器版本。
@@ -306,6 +353,66 @@ func repositoryGameVersion(config map[string]any) string {
 	v, _ := config["TargetVersion"].(string)
 	if semverRe.MatchString(v) {
 		return v
+	}
+	return ""
+}
+
+// compareVersions 逐段比较点分数字版本，返回 -1/0/1；无法解析时 ok=false。
+func compareVersions(a, b string) (int, bool) {
+	pa := strings.Split(strings.TrimSpace(a), ".")
+	pb := strings.Split(strings.TrimSpace(b), ".")
+	if len(pa) == 0 || len(pb) == 0 {
+		return 0, false
+	}
+	n := len(pa)
+	if len(pb) > n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		x, y := 0, 0
+		if i < len(pa) {
+			v, err := strconv.Atoi(pa[i])
+			if err != nil {
+				return 0, false
+			}
+			x = v
+		}
+		if i < len(pb) {
+			v, err := strconv.Atoi(pb[i])
+			if err != nil {
+				return 0, false
+			}
+			y = v
+		}
+		if x < y {
+			return -1, true
+		}
+		if x > y {
+			return 1, true
+		}
+	}
+	return 0, true
+}
+
+// versionLowerThan 判断 a 是否低于 b；任一方缺失或无法解析时返回 false。
+func versionLowerThan(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if c, ok := compareVersions(a, b); ok {
+		return c < 0
+	}
+	am, bm := majorOf(a), majorOf(b)
+	ai, e1 := strconv.Atoi(am)
+	bi, e2 := strconv.Atoi(bm)
+	return e1 == nil && e2 == nil && ai < bi
+}
+
+// pathGameVersion 从 /prdenv/<版本号>-... 路径里取出版本段。
+func pathGameVersion(p string) string {
+	if m := patchPathVerRe.FindStringSubmatch(p); m != nil {
+		return m[1]
 	}
 	return ""
 }
@@ -521,8 +628,8 @@ func (e *Engine) manifestIDs(root string, logPaths []string, logPathsKnown bool)
 	return out
 }
 
-func fetchCoreVersion(url string, timeout time.Duration) string {
-	body, err := httpGetBytes(url, nil, timeout, 16385)
+func (l *versionLookup) fetchCoreVersion(url string) string {
+	body, err := l.cloudGet(url, nil, l.timeout, 16385)
 	if err != nil || len(body) > 16384 {
 		return ""
 	}
@@ -546,10 +653,9 @@ func fetchCoreVersion(url string, timeout time.Duration) string {
 	return m[1]
 }
 
-func catalogHeader(url string, timeout time.Duration) ([]byte, uint64, bool) {
+func catalogHeaderWithClient(client *http.Client, url string) ([]byte, uint64, bool) {
 	size := int64(4096)
 	for attempt := 0; attempt < 2; attempt++ {
-		client := &http.Client{Timeout: timeout}
 		req, err := http.NewRequest("GET", url, nil)
 		if err != nil {
 			return nil, 0, false
@@ -595,6 +701,21 @@ func catalogHeader(url string, timeout time.Duration) ([]byte, uint64, bool) {
 		size = required
 	}
 	return nil, 0, false
+}
+
+// catalogHeader 读取 catalog.ndb 头部；有候选地址时优先走最快的地址，失败再回退到系统解析。
+func (l *versionLookup) catalogHeader(url string) ([]byte, uint64, bool) {
+	if len(l.cloudIPs) > 0 && strings.HasPrefix(url, CloudOrigin+"/") {
+		client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], l.timeout)
+		header, total, ok := catalogHeaderWithClient(client, url)
+		client.CloseIdleConnections()
+		if ok {
+			return header, total, true
+		}
+	}
+	client := &http.Client{Timeout: l.timeout}
+	defer client.CloseIdleConnections()
+	return catalogHeaderWithClient(client, url)
 }
 
 func coreMatchesGameRelease(gameRelease, coreVersion string) bool {
@@ -647,7 +768,7 @@ func (e *Engine) verifiedCatalog(lookup *versionLookup) *catalogResult {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				url := fmt.Sprintf("%s%s/latest-%d.txt", CloudOrigin, pr.Root, serial)
-				results[i] = verRes{serial, fetchCoreVersion(url, lookup.timeout)}
+				results[i] = verRes{serial, lookup.fetchCoreVersion(url)}
 			}(i, serial)
 		}
 		wg.Wait()
@@ -660,7 +781,7 @@ func (e *Engine) verifiedCatalog(lookup *versionLookup) *catalogResult {
 			}
 			tried[version] = true
 			path := pr.Root + "/core/" + version + "/catalog.ndb"
-			header, total, ok := catalogHeader(CloudOrigin+path, lookup.timeout)
+			header, total, ok := lookup.catalogHeader(CloudOrigin + path)
 			if !ok {
 				continue
 			}
@@ -692,7 +813,8 @@ func (e *Engine) fetchOfficialSample(lookup *versionLookup) (string, bool, bool)
 }
 
 // fetchLatestCloudPath 返回已验证的 StaticData 路径和版本来源报告的游戏版本。
-func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string) {
+// 若备用地址版本低于官方版本，记录提示并返回错误以中断检测。
+func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string, error) {
 	version := lookup.official()
 	type pathSrc struct{ path, source string }
 	paths := []pathSrc{}
@@ -717,14 +839,14 @@ func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string) {
 		if version != "" && !strings.HasPrefix(item.path, "/prdenv/"+majorOf(version)+"-") {
 			continue
 		}
-		if e.pathWorks(item.path, "") {
+		if lookup.pathWorks(item.path, "") {
 			e.logf("  使用%s中的 StaticData 地址", item.source)
 			src := "log"
 			if version != "" {
 				src = "official"
 			}
 			e.writeSpeedMeta(item.path, version, src)
-			return item.path, version
+			return item.path, version, nil
 		}
 	}
 	for _, cfg := range lookup.epinelConfigs(true) {
@@ -734,27 +856,37 @@ func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string) {
 			continue
 		}
 		p := strings.TrimPrefix(url, CloudOrigin)
-		if !staticDataRe.MatchString(p) || !e.pathWorks(p, "") {
+		if !staticDataRe.MatchString(p) || !lookup.pathWorks(p, "") {
 			continue
 		}
 		sampleVersion := repositoryGameVersion(cfg)
-		if sampleVersion != "" && !strings.HasPrefix(p, "/prdenv/"+majorOf(sampleVersion)+"-") {
+		pathVer := pathGameVersion(p)
+		if sampleVersion != "" && pathVer != "" && majorOf(sampleVersion) != pathVer {
 			sampleVersion = ""
+		}
+		backupVer := sampleVersion
+		if backupVer == "" {
+			backupVer = pathVer
+		}
+		if version != "" && versionLowerThan(backupVer, version) {
+			msg := fmt.Sprintf("备用 StaticData 地址版本 %s 低于官方版本 %s，已中断检测", backupVer, version)
+			e.logf("  %s", msg)
+			return "", "", errors.New(msg)
 		}
 		e.logf("  使用 EpinelPS 备用 StaticData 地址")
 		if sampleVersion != "" {
 			e.logf("  EpinelPS 配置中的游戏版本 %s", sampleVersion)
 		}
 		e.writeSpeedMeta(p, sampleVersion, "epinelps")
-		return p, sampleVersion
+		return p, sampleVersion, nil
 	}
-	return "", ""
+	return "", "", nil
 }
 
-// findCatalogPath 寻找可测速的大文件路径。
-func (e *Engine) findCatalogPath(lookup *versionLookup) string {
+// findCatalogPath 寻找可测速的大文件路径；备用地址版本低于官方时返回错误。
+func (e *Engine) findCatalogPath(lookup *versionLookup) (string, error) {
 	if lookup == nil {
-		lookup = newVersionLookup(e, 4*time.Second)
+		lookup = newVersionLookup(e, 8*time.Second)
 	}
 	candidates := []string{}
 	for _, p := range lookup.logPaths() {
@@ -771,33 +903,43 @@ func (e *Engine) findCatalogPath(lookup *versionLookup) string {
 	})
 	fallback := ""
 	for _, p := range candidates {
-		if !e.pathWorks(p, "") {
+		if !lookup.pathWorks(p, "") {
 			continue
 		}
 		if isBigFile(p) {
 			e.writeSpeedCache(p)
 			e.logf("  已从当前日志找到资源路径：%s", truncate(p, 70))
-			return p
+			return p, nil
 		}
 		if fallback == "" {
 			fallback = p
 		}
 	}
-	if latest, _ := e.fetchLatestCloudPath(lookup); latest != "" {
+	if latest, _, err := e.fetchLatestCloudPath(lookup); err != nil {
+		return "", err
+	} else if latest != "" {
 		e.writeSpeedCache(latest)
 		e.logf("  已获取 StaticData 备用测速地址：%s", truncate(latest, 70))
-		return latest
+		return latest, nil
 	}
+	version := lookup.official()
 	for _, p := range DefaultCloudPaths {
-		if e.pathWorks(p, "") && isBigFile(p) {
+		if version != "" {
+			if pv := pathGameVersion(p); pv != "" && versionLowerThan(pv, version) {
+				msg := fmt.Sprintf("备用测速地址版本 %s 低于官方版本 %s，已中断检测", pv, version)
+				e.logf("  %s", msg)
+				return "", errors.New(msg)
+			}
+		}
+		if lookup.pathWorks(p, "") && isBigFile(p) {
 			e.logf("  使用历史路径作 CDN 吞吐参考：%s", truncate(p, 70))
-			return p
+			return p, nil
 		}
 	}
 	if fallback != "" {
 		e.logf("  日志只找到小型版本文件，不用于吞吐测速：%s", truncate(fallback, 60))
 	}
-	return fallback
+	return fallback, nil
 }
 
 func truncate(s string, n int) string {
@@ -842,7 +984,7 @@ func localChunkHashes() ([]string, bool) {
 }
 
 // findCurrentChunkPath 优先验证日志完整地址，可读取 ranges 时交叉核对哈希。
-func (e *Engine) findCurrentChunkPath() string {
+func (e *Engine) findCurrentChunkPath(lookup *versionLookup) string {
 	candidates := scanLogsForAll(chunkLogRe, nil)
 	if hashes, ok := localChunkHashes(); ok {
 		avail := map[string]bool{}
@@ -858,17 +1000,14 @@ func (e *Engine) findCurrentChunkPath() string {
 		candidates = filtered
 	}
 	for _, p := range candidates {
-		if isBigFile(p) && e.pathWorks(p, "") {
+		if isBigFile(p) && lookup.pathWorks(p, "") {
 			return p
 		}
 	}
 	return ""
 }
 
-// verifyOnlineChunk 验证线上补包分片存在且足够大（支持精确 Range）。
-func (e *Engine) verifyOnlineChunk(path string, timeout time.Duration) bool {
-	url := CloudOrigin + path
-	client := &http.Client{Timeout: timeout}
+func verifyOnlineChunkWithClient(client *http.Client, url string) bool {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return false
@@ -892,6 +1031,22 @@ func (e *Engine) verifyOnlineChunk(path string, timeout time.Duration) bool {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
 	return err == nil && len(body) == 1024
+}
+
+// verifyOnlineChunk 验证线上补包分片存在且足够大（支持精确 Range）；有候选地址时优先用最快地址。
+func (l *versionLookup) verifyOnlineChunk(path string, timeout time.Duration) bool {
+	url := CloudOrigin + path
+	if len(l.cloudIPs) > 0 {
+		client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], timeout)
+		ok := verifyOnlineChunkWithClient(client, url)
+		client.CloseIdleConnections()
+		if ok {
+			return true
+		}
+	}
+	client := &http.Client{Timeout: timeout}
+	defer client.CloseIdleConnections()
+	return verifyOnlineChunkWithClient(client, url)
 }
 
 // catalogNdbPaths 候选的 catalog.ndb 位置（本地目录 + 游戏安装目录）。
@@ -918,18 +1073,21 @@ func (e *Engine) catalogNdbPaths() []string {
 }
 
 // downloadLatestCatalog 下载最新 catalog.ndb 到 dest（原子写入）。
-func (e *Engine) downloadLatestCatalog(dest string, timeout time.Duration, catalogPathOverride string) bool {
+func (e *Engine) downloadLatestCatalog(lookup *versionLookup, dest string, timeout time.Duration, catalogPathOverride string) bool {
+	if lookup == nil {
+		lookup = newVersionLookup(e, 8*time.Second)
+	}
 	url := catalogPathOverride
 	if url != "" {
 		url = CloudOrigin + catalogPathOverride
 	} else {
-		res := e.verifiedCatalog(newVersionLookup(e, 4*time.Second))
+		res := e.verifiedCatalog(lookup)
 		if res == nil {
 			return false
 		}
 		url = CloudOrigin + res.Path
 	}
-	body, err := httpGetBytes(url, map[string]string{"User-Agent": "nikke-hosts-studio"}, timeout, 64*1024*1024)
+	body, err := lookup.cloudGet(url, map[string]string{"User-Agent": "nikke-hosts-studio"}, timeout, 64*1024*1024)
 	if err != nil || !validCatalogHeader(body, uint64(len(body))) {
 		return false
 	}
@@ -945,8 +1103,35 @@ func (e *Engine) downloadLatestCatalog(dest string, timeout time.Duration, catal
 	return true
 }
 
-// catalogPakNames 返回核心桶资源分片名（<32hex>.pak），最多三个。
-func (e *Engine) catalogPakNames(catalogPathOverride string) []string {
+// catalogPakNames 返回核心桶资源分片名（<32hex>.pak），最多六个。
+// 已知的当前版本分片（若清单里出现）优先，避免被字典序靠前的分片挤掉。
+func (e *Engine) catalogPakNames(lookup *versionLookup, catalogPathOverride string) []string {
+	const limit = 6
+	knownName := ""
+	if i := strings.LastIndexByte(CurrentChunkPath, '/'); i >= 0 {
+		knownName = CurrentChunkPath[i+1:]
+	}
+	order := func(names []string) []string {
+		if knownName == "" {
+			return names
+		}
+		for i, n := range names {
+			if n == knownName {
+				out := []string{knownName}
+				out = append(out, names[:i]...)
+				out = append(out, names[i+1:]...)
+				return out
+			}
+		}
+		return names
+	}
+	trim := func(names []string) []string {
+		names = order(names)
+		if len(names) > limit {
+			names = names[:limit]
+		}
+		return names
+	}
 	for _, p := range e.catalogNdbPaths() {
 		st, err := os.Stat(p)
 		if err != nil || st.IsDir() {
@@ -956,19 +1141,13 @@ func (e *Engine) catalogPakNames(catalogPathOverride string) []string {
 		if err != nil || len(names) == 0 {
 			continue
 		}
-		if len(names) > 3 {
-			names = names[:3]
-		}
-		return names
+		return trim(names)
 	}
 	local := e.paths.CatalogFile
-	if e.downloadLatestCatalog(local, 60*time.Second, catalogPathOverride) {
+	if e.downloadLatestCatalog(lookup, local, 60*time.Second, catalogPathOverride) {
 		names, err := NkdbPakNamesFile(local)
 		if err == nil && len(names) > 0 {
-			if len(names) > 3 {
-				names = names[:3]
-			}
-			return names
+			return trim(names)
 		}
 	}
 	return nil
@@ -1002,7 +1181,7 @@ type speedCandidate struct {
 
 func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 	out := []speedCandidate{}
-	chunk := e.findCurrentChunkPath()
+	chunk := e.findCurrentChunkPath(lookup)
 	if chunk != "" {
 		out = append(out, speedCandidate{chunk, "local"})
 	}
@@ -1020,17 +1199,22 @@ func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 					break
 				}
 				cand := base + "/chunk/" + digest + ".pak"
-				if !tried[cand] && e.verifyOnlineChunk(cand, 3*time.Second) {
+				if !tried[cand] && lookup.verifyOnlineChunk(cand, 3*time.Second) {
 					tried[cand] = true
 					out = append(out, speedCandidate{cand, "ranges"})
 				}
 			}
 		}
-		for _, name := range e.catalogPakNames(base + "/catalog.ndb") {
+		verified := 0
+		for _, name := range e.catalogPakNames(lookup, base+"/catalog.ndb") {
 			cand := base + "/chunk/" + name
-			if !tried[cand] && e.verifyOnlineChunk(cand, 3*time.Second) {
+			if !tried[cand] && lookup.verifyOnlineChunk(cand, 6*time.Second) {
 				tried[cand] = true
 				out = append(out, speedCandidate{cand, "ndb"})
+				verified++
+				if verified >= 3 {
+					break
+				}
 			}
 		}
 		if !tried[path] {
@@ -1041,23 +1225,23 @@ func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 			out = append(out, speedCandidate{path, src})
 		}
 	}
-	fallback := e.findCatalogPath(lookup)
-	if fallback != "" && isBigFile(fallback) {
-		out = append(out, speedCandidate{fallback, "fallback"})
-	}
 	return out
 }
 
 // pickSpeedTarget 决定下载测速怎么测，返回 cloud 通道与游戏实际 CDN 参考信息。
-func (e *Engine) pickSpeedTarget() (*SpeedTarget, *AssetInfo) {
+// cloudIPs 是 cloud.nikke-kr.com 证书通过且按延迟排好序的候选地址（最快在前），
+// 清单查询、catalog.ndb 下载与样本测速都优先走这些地址。
+func (e *Engine) pickSpeedTarget(cloudIPs []string) (*SpeedTarget, *AssetInfo, error) {
 	e.logf("")
 	var cloud *SpeedTarget
-	lookup := newVersionLookup(e, 3*time.Second)
-	for _, cand := range e.cloudSpeedCandidates(lookup) {
-		_, k := e.downloadHost("cloud.nikke-kr.com", cand.Path)
-		if k == nil {
-			continue
-		}
+	// 清单查询涉及多次 HTTPS 请求（latest-N、Range 头校验、下载 catalog.ndb），
+	// 3 秒容易在跨境链路上偶发超时，导致直接掉到 StaticData 备用样本。
+	lookup := newVersionLookup(e, 8*time.Second)
+	lookup.cloudIPs = append([]string{}, cloudIPs...)
+	if len(lookup.cloudIPs) > 0 {
+		e.logf("  按最快地址获取清单与测速样本：%s", IPLabel(lookup.cloudIPs[0]))
+	}
+	report := func(cand speedCandidate, kbps int) {
 		meta := e.readSpeedMeta()
 		isCurrent := cand.Source == "local" || cand.Source == "ranges"
 		e.logf("  测速路径: cloud.nikke-kr.com  [%s]", truncate(cand.Path, 60))
@@ -1066,34 +1250,57 @@ func (e *Engine) pickSpeedTarget() (*SpeedTarget, *AssetInfo) {
 		switch {
 		case isCurrent:
 			label = "当前补包分片"
-			note = fmt.Sprintf("实测 %d KB/s —— 当前实际补包分片，用它给 cloud 候选排速度", *k)
+			note = fmt.Sprintf("实测 %d KB/s —— 当前实际补包分片，用它给 cloud 候选排速度", kbps)
 		case cand.Source == "ndb":
 			label = "清单分片"
-			note = fmt.Sprintf("实测 %d KB/s —— catalog.ndb 清单分片，仅作 CDN 参考", *k)
+			note = fmt.Sprintf("实测 %d KB/s —— catalog.ndb 清单分片，仅作 CDN 参考", kbps)
 		case cand.Source == "known" || cand.Source == "catalog":
 			l := "官方资源清单"
 			if cand.Source == "known" {
 				l = "匹配清单指纹的已知分片"
 			}
 			label = l
-			note = fmt.Sprintf("实测 %d KB/s —— %s，未确认本机补丁版本，仅作 CDN 参考", *k, l)
+			note = fmt.Sprintf("实测 %d KB/s —— %s，未确认本机补丁版本，仅作 CDN 参考", kbps, l)
 		case meta != nil && meta.Path == cand.Path && strings.HasSuffix(cand.Path, "/StaticData.pack"):
 			label = "StaticData 样本"
-			note = fmt.Sprintf("实测 %d KB/s —— StaticData 备用样本，仅作 CDN 参考，不代表当前补丁", *k)
+			note = fmt.Sprintf("实测 %d KB/s —— StaticData 备用样本，仅作 CDN 参考，不代表当前补丁", kbps)
 		default:
 			label = "CDN 参考样本"
-			note = fmt.Sprintf("实测 %d KB/s —— 仅作 CDN 边缘吞吐参考，不参与最终排序", *k)
+			note = fmt.Sprintf("实测 %d KB/s —— 仅作 CDN 边缘吞吐参考，不参与最终排序", kbps)
 		}
 		e.logf("            %s", note)
-		cloud = &SpeedTarget{Host: "cloud.nikke-kr.com", Path: cand.Path, Kind: "cloud", Reliable: isCurrent, Source: cand.Source, Kbps: *k, Label: label, Note: note}
+		cloud = &SpeedTarget{Host: "cloud.nikke-kr.com", Path: cand.Path, Kind: "cloud", Reliable: isCurrent, Source: cand.Source, Kbps: kbps, Label: label, Note: note}
+	}
+	for _, cand := range e.cloudSpeedCandidates(lookup) {
+		_, k := e.downloadHostIPs("cloud.nikke-kr.com", cand.Path, lookup.cloudIPs)
+		if k == nil {
+			continue
+		}
+		report(cand, *k)
 		break
+	}
+	// 只有官方清单分片全都不可用时才去找 StaticData 备用样本，避免每次日志都误报已启用备用地址。
+	if cloud == nil {
+		fallback, err := e.findCatalogPath(lookup)
+		if err != nil {
+			return nil, nil, err
+		}
+		if fallback != "" && isBigFile(fallback) {
+			if _, k := e.downloadHostIPs("cloud.nikke-kr.com", fallback, lookup.cloudIPs); k != nil {
+				report(speedCandidate{fallback, "fallback"}, *k)
+			}
+		}
 	}
 	if cloud == nil {
 		e.logf("  cloud.nikke-kr.com 未找到可下载的测速样本")
 	}
 	var asset *AssetInfo
 	if size, host, path, ok := findAssetURL(); ok {
-		if _, k := e.downloadHost(host, path); k != nil {
+		var ips []string
+		if strings.EqualFold(host, "cloud.nikke-kr.com") {
+			ips = lookup.cloudIPs
+		}
+		if _, k := e.downloadHostIPs(host, path, ips); k != nil {
 			e.logf("")
 			e.logf("  参考信息: 游戏资源实际走 [%s]", host)
 			e.logf("            实测 %d KB/s（样本 %.1f MB）—— 这条由游戏自己解析，改 hosts 影响不到", *k, float64(size)/1048576)
@@ -1106,7 +1313,7 @@ func (e *Engine) pickSpeedTarget() (*SpeedTarget, *AssetInfo) {
 	if cloud == nil {
 		e.logf("  → 没有可自动验证的大文件，cloud 按延迟 + 证书选择（不需要输入）")
 	}
-	return cloud, asset
+	return cloud, asset, nil
 }
 
 func minInt(a, b int) int {

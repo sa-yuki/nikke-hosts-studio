@@ -7,6 +7,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +24,7 @@ func testEngine(t *testing.T) (*Engine, Paths, string) {
 	paths := BuildPaths(dir, hosts)
 	e := New(paths, nil)
 	e.flushFn = func() {}
+	e.ipv6Fn = func() bool { return true }
 	e.lookupFn = func(domain string) ([]string, error) {
 		// 从测试 hosts 里读出该域名的 IP，模拟写入后的解析结果
 		return e.hostsIPs(domain), nil
@@ -276,6 +280,51 @@ func TestRankRowsAndSelection(t *testing.T) {
 	}
 }
 
+func TestFastestCertIPs(t *testing.T) {
+	i := func(v int) *int { return &v }
+	rows := []*CandidateRow{
+		{IP: "1.1.1.1", Cert: "ok", MS: i(30)},
+		{IP: "2.2.2.2", Cert: "invalid", MS: i(5)},
+		{IP: "3.3.3.3", Cert: "ok", MS: i(10)},
+		{IP: "4.4.4.4", Cert: "ok", MS: nil},
+		{IP: "5.5.5.5", Cert: "mismatch", MS: i(1)},
+	}
+	got := fastestCertIPs(rows)
+	want := []string{"3.3.3.3", "1.1.1.1"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("fastestCertIPs=%v want %v", got, want)
+	}
+	if rows[0].IP != "1.1.1.1" || rows[2].IP != "3.3.3.3" {
+		t.Errorf("input rows should not be reordered")
+	}
+}
+
+func TestCloudHTTPClientPinsIP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("host=" + r.Host))
+	}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedURL := "http://cloud.nikke-kr.com:" + u.Port() + "/test"
+	client := cloudHTTPClient("cloud.nikke-kr.com", "127.0.0.1", 2*time.Second)
+	defer client.CloseIdleConnections()
+	body, err := httpGetBytesWithClient(client, pinnedURL, nil, 1024)
+	if err != nil {
+		t.Fatalf("pinned request failed: %v", err)
+	}
+	if !strings.Contains(string(body), "host=cloud.nikke-kr.com") {
+		t.Fatalf("unexpected body %q", string(body))
+	}
+	// 非固定主机的请求保持原样（仍能访问本地测试服务）
+	body, err = httpGetBytesWithClient(client, srv.URL, nil, 1024)
+	if err != nil || !strings.Contains(string(body), "host=127.0.0.1") {
+		t.Fatalf("non-pinned request failed: body=%q err=%v", string(body), err)
+	}
+}
+
 func TestSpeedPrecheckRows(t *testing.T) {
 	i := func(v int) *int { return &v }
 	rows := []*CandidateRow{}
@@ -323,6 +372,32 @@ func TestValidCatalogHeader(t *testing.T) {
 	header[36] = 99
 	if validCatalogHeader(header, 200) {
 		t.Errorf("non-increasing offsets should fail")
+	}
+}
+
+func TestVersionLowerThan(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"154.8.5", "154.8.6", true},
+		{"154.7.9", "154.8.6", true},
+		{"153.6.p12", "154.8.6", true},
+		{"153", "154.8.6", true},
+		{"154.8.6", "154.8.6", false},
+		{"154.8.10", "154.8.6", false},
+		{"155.0.0", "154.8.6", false},
+		{"", "154.8.6", false},
+		{"154.8.6", "", false},
+	}
+	for _, c := range cases {
+		if got := versionLowerThan(c.a, c.b); got != c.want {
+			t.Errorf("versionLowerThan(%q,%q)=%v want %v", c.a, c.b, got, c.want)
+		}
+	}
+	p := "/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack"
+	if pathGameVersion(p) != "154" {
+		t.Errorf("pathGameVersion=%q", pathGameVersion(p))
 	}
 }
 
@@ -418,6 +493,142 @@ func TestApplyRejectsStaleEntries(t *testing.T) {
 	}
 }
 
+func TestPreviewBackup(t *testing.T) {
+	e, paths, hosts := testEngine(t)
+	backupText := "\uFEFF# backup header\r\n" + strings.Join([]string{
+		"43.174.12.42   nikke-jp.com # 主域名",
+		"127.0.0.1 localhost",
+		"18.65.214.31   cloud.nikke-kr.com #UHE_",
+		"43.174.250.69  hmt-lobby.nikke-kr.com",
+		"43.174.196.205 us-lobby.nikke-kr.com",
+	}, "\r\n") + "\r\n"
+	if err := os.MkdirAll(paths.BackupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bakName := "hosts-20261215-114203-004512.bak"
+	if err := os.WriteFile(filepath.Join(paths.BackupDir, bakName), []byte(backupText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	current := strings.Join([]string{
+		"43.174.12.42 nikke-jp.com",
+		"108.156.144.16 cloud.nikke-kr.com",
+		"240d:c010:81:2:2c00::3c hmt-lobby.nikke-kr.com",
+		"43.174.250.69 sea-lobby.nikke-kr.com",
+	}, "\r\n") + "\r\n"
+	if err := os.WriteFile(hosts, []byte(current), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.PreviewBackup(bakName)
+	if err != nil {
+		t.Fatalf("preview failed: %v", err)
+	}
+	if p.Name != bakName || p.TotalLines != 6 || len(p.Lines) != 6 || p.Truncated {
+		t.Fatalf("preview meta wrong: %+v", p)
+	}
+	if len(p.Records) != 4 {
+		t.Fatalf("records=%+v", p.Records)
+	}
+	if len(p.Diff.Same) != 1 || p.Diff.Same[0] != "nikke-jp.com" {
+		t.Errorf("same=%v", p.Diff.Same)
+	}
+	if len(p.Diff.Changed) != 2 {
+		t.Errorf("changed=%+v", p.Diff.Changed)
+	}
+	if len(p.Diff.Added) != 1 || p.Diff.Added[0].Domain != "us-lobby.nikke-kr.com" {
+		t.Errorf("added=%+v", p.Diff.Added)
+	}
+	if len(p.Diff.Removed) != 1 || p.Diff.Removed[0].Domain != "sea-lobby.nikke-kr.com" {
+		t.Errorf("removed=%+v", p.Diff.Removed)
+	}
+	if _, err := e.PreviewBackup("../hosts"); err == nil || !strings.Contains(err.Error(), "备份不存在") {
+		t.Errorf("path traversal should be rejected, got %v", err)
+	}
+}
+
+func TestClearHosts(t *testing.T) {
+	e, _, hosts := testEngine(t)
+	original := "\uFEFF# header\r\n" + strings.Join([]string{
+		"43.174.12.42   nikke-jp.com # 主域名",
+		"127.0.0.1 localhost",
+		"43.174.12.42 nikke-kr.com other.example.com",
+		"240e:353:3002:c600::1 nikke-jp.com",
+		"1.2.3.4 unrelated.com",
+		"43.132.85.192   cloud.nikke-kr.com #UHE_",
+		"# 43.174.12.42 nikke-en.com",
+	}, "\r\n") + "\r\n"
+	if err := os.WriteFile(hosts, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !hostsHasNikkeLines(original) {
+		t.Fatalf("hostsHasNikkeLines should detect NIKKE records")
+	}
+	msgs, removed := e.clearHosts()
+	if removed != 4 {
+		t.Fatalf("removed=%d msgs=%v", removed, msgs)
+	}
+	raw, _ := os.ReadFile(hosts)
+	text := string(raw)
+	if !strings.HasPrefix(text, "\uFEFF") {
+		t.Errorf("BOM should be preserved")
+	}
+	lines := splitHostsLines(strings.TrimPrefix(text, "\uFEFF"))
+	want := []string{
+		"# header",
+		"127.0.0.1 localhost",
+		"43.174.12.42 other.example.com",
+		"1.2.3.4 unrelated.com",
+		"# 43.174.12.42 nikke-en.com",
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("lines=%q\nexpect=%q", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Errorf("line %d = %q want %q", i, lines[i], want[i])
+		}
+	}
+	// 清空前已生成完整备份
+	backups := e.Backups()
+	if len(backups) != 1 {
+		t.Fatalf("backups=%d", len(backups))
+	}
+	bakRaw, _ := os.ReadFile(backups[0].Path)
+	if string(bakRaw) != original {
+		t.Errorf("backup content mismatch")
+	}
+	if st := e.GetState(); len(st.Current) != 0 {
+		t.Errorf("state still has nikke records: %+v", st.Current)
+	} else if len(st.RawHostsLines) != 1 || !strings.HasPrefix(st.RawHostsLines[0], "#") {
+		t.Errorf("raw lines should only keep the comment line: %+v", st.RawHostsLines)
+	}
+	if hostsHasNikkeLines(strings.TrimPrefix(text, "\uFEFF")) {
+		t.Errorf("hosts should have no NIKKE records after clear")
+	}
+	// 再次清空应为无操作，不再生成备份
+	msgs2, removed2 := e.clearHosts()
+	if removed2 != 0 || !strings.Contains(strings.Join(msgs2, "\n"), "没有 NIKKE 相关记录") {
+		t.Fatalf("second clear should be no-op: %d %v", removed2, msgs2)
+	}
+	if len(e.Backups()) != 1 {
+		t.Errorf("second clear should not create backup, got %d", len(e.Backups()))
+	}
+}
+
+func TestClearHostsChildMode(t *testing.T) {
+	e, _, hosts := testEngine(t)
+	if err := os.WriteFile(hosts, []byte("43.174.12.42 nikke-jp.com\r\n127.0.0.1 localhost\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !e.RunChildMode([]string{"--clear"}) {
+		t.Fatalf("--clear should be handled as child mode")
+	}
+	raw, _ := os.ReadFile(hosts)
+	lines := splitHostsLines(string(raw))
+	if len(lines) != 1 || lines[0] != "127.0.0.1 localhost" {
+		t.Fatalf("child clear result=%q", lines)
+	}
+}
+
 func TestScanDomainValidation(t *testing.T) {
 	e, _, _ := testEngine(t)
 	if _, err := e.Scan(ScanRequest{Domains: []string{"evil.com"}, Mode: "auto"}); err == nil {
@@ -426,6 +637,58 @@ func TestScanDomainValidation(t *testing.T) {
 	_, _ = e.Scan(ScanRequest{Domains: []string{"nikke-jp.com"}, Mode: "nope"})
 	if e.Busy() {
 		t.Fatalf("engine should not stay busy after validation error")
+	}
+}
+
+func TestIPv6DisabledWhenNoEgress(t *testing.T) {
+	dir := t.TempDir()
+	paths := BuildPaths(dir, filepath.Join(dir, "hosts"))
+	e := New(paths, nil)
+	e.ipv6Fn = func() bool { return false }
+
+	if e.IPv6EgressOK() {
+		t.Fatalf("ipv6 egress should be false")
+	}
+	if got := normalizeIPMode("both", false); got != "ipv4" {
+		t.Errorf("both without ipv6 = %q", got)
+	}
+	if got := normalizeIPMode("ipv6", false); got != "ipv4" {
+		t.Errorf("ipv6 without ipv6 = %q", got)
+	}
+	if got := normalizeIPMode("auto", false); got != "auto" {
+		t.Errorf("auto without ipv6 = %q", got)
+	}
+	if got := normalizeIPMode("both", true); got != "both" {
+		t.Errorf("both with ipv6 = %q", got)
+	}
+	if err := e.SaveIPMode("both"); err == nil {
+		t.Errorf("saving both should fail without ipv6")
+	}
+	if err := e.SaveIPMode("ipv6"); err == nil {
+		t.Errorf("saving ipv6 should fail without ipv6")
+	}
+	if err := e.SaveIPMode("auto"); err != nil {
+		t.Fatalf("saving auto failed: %v", err)
+	}
+	_ = os.WriteFile(paths.ConfigFile, []byte(`{"ip_mode":"both"}`), 0o644)
+	if got := e.LoadIPMode(); got != "ipv4" {
+		t.Errorf("config both should downgrade to ipv4, got %q", got)
+	}
+	st := e.GetState()
+	if st.IPv6Available {
+		t.Errorf("state should report IPv6 unavailable")
+	}
+	if st.Mode != "ipv4" {
+		t.Errorf("state mode = %q, want ipv4", st.Mode)
+	}
+	if got := e.TestDNS(6); len(got) != 0 {
+		t.Errorf("IPv6 DNS test should be disabled, got %d rows", len(got))
+	}
+	if ips := e.resolveIPs("nikke-jp.com", 6); len(ips) != 0 {
+		t.Errorf("IPv6 resolve should be empty, got %v", ips)
+	}
+	if _, err := e.AddV6Seed("nikke-jp.com", "2408:8710:1040:2::9"); err == nil {
+		t.Errorf("AddV6Seed should fail without ipv6")
 	}
 }
 

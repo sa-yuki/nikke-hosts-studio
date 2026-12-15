@@ -42,9 +42,19 @@ func (a *App) Apply(entries []engine.Entry) (*engine.ActionResult, error) {
 	return a.engine.Apply(entries)
 }
 
+// PreviewBackup 预览指定历史备份的 hosts 内容与相对当前 hosts 的变化。
+func (a *App) PreviewBackup(backupName string) (*engine.BackupPreview, error) {
+	return a.engine.PreviewBackup(backupName)
+}
+
 // Restore 从指定备份恢复 hosts（必要时弹出 UAC）。
 func (a *App) Restore(backupName string) (*engine.ActionResult, error) {
 	return a.engine.Restore(backupName)
+}
+
+// ClearHosts 一键清空 hosts 中所有 NIKKE 相关记录（清空前自动备份，必要时弹出 UAC）。
+func (a *App) ClearHosts() (*engine.ActionResult, error) {
+	return a.engine.ClearHosts()
 }
 
 // CheckDefaults 对 hosts 现有记录与内置默认地址做体检。
@@ -77,9 +87,9 @@ func (a *App) TestDNS(family int) []engine.DNSProbe {
 	return a.engine.TestDNS(family)
 }
 
-// TestIPv6Egress 探测本机是否有可用的 IPv6 出口。
+// TestIPv6Egress 重新探测本机是否有可用的 IPv6 出口。
 func (a *App) TestIPv6Egress() bool {
-	return a.engine.IPv6EgressOK()
+	return a.engine.ProbeIPv6Egress()
 }
 
 // OpenDataDir 在资源管理器中打开程序数据目录。

@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"golang.org/x/sys/windows/registry"
@@ -59,9 +60,13 @@ func main() {
 		Width:            1280,
 		Height:           840,
 		MinWidth:         1060,
-		MinHeight:        700,
+		MinHeight:        760,
+		Frameless:        true, // 使用前端自绘的 Win11 风格标题栏；保留 DWM 圆角与投影
 		BackgroundColour: windowBackground(),
-		AssetServer:      &assetserver.Options{Assets: frontend},
+		Windows: &windows.Options{
+			Theme: windows.SystemDefault,
+		},
+		AssetServer: &assetserver.Options{Assets: frontend},
 		OnStartup:        app.startup,
 		OnBeforeClose: func(ctx context.Context) bool {
 			app.engine.Cancel()

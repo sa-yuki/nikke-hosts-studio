@@ -21,6 +21,7 @@ const (
 	MaxResolvePerFamily = 20
 	DetectCacheTTL      = 180 // 秒
 	SpeedMetaTTL        = 12 * 3600
+	IPv6EgressCacheTTL  = 300 // 秒
 	DefaultPort         = 443
 )
 
@@ -76,31 +77,43 @@ var IPv6EgressProbes = []string{
 	"2001:4860:4860::8888", // Google DNS
 }
 
-// Domain 是一个游戏域名及其用途、是否做下载测速。
+// 域名分组：core 为各服共用的核心域名，其余为区服网关。
+const (
+	DomainGroupCore   = "core"
+	DomainGroupGlobal = "global"
+	DomainGroupJP     = "jp"
+	DomainGroupUS     = "us"
+	DomainGroupKR     = "kr"
+	DomainGroupSEA    = "sea"
+	DomainGroupHMT    = "hmt"
+)
+
+// Domain 是一个游戏域名及其用途、所属分组、是否做下载测速。
 type Domain struct {
 	Domain  string `json:"domain"`
 	Role    string `json:"role"`
+	Group   string `json:"group"`
 	NeedSpd bool   `json:"needSpeed"`
 }
 
 var Domains = []Domain{
-	{"nikke-jp.com", "主域名", false},
-	{"nikke-kr.com", "主域名", false},
-	{"nikke-en.com", "主域名", false},
-	{"cloud.nikke-kr.com", "资源下载", true},
-	{"cos-dev.nikke-kr.com", "资源下载", true},
-	{"jp-lobby.nikke-kr.com", "日服网关", false},
-	{"jp-match.nikke-kr.com", "日服网关", false},
-	{"kr-lobby.nikke-kr.com", "韩服网关", false},
-	{"kr-match.nikke-kr.com", "韩服网关", false},
-	{"global-lobby.nikke-kr.com", "国际服网关", false},
-	{"global-match.nikke-kr.com", "国际服网关", false},
-	{"sea-lobby.nikke-kr.com", "东南亚网关", false},
-	{"sea-match.nikke-kr.com", "东南亚网关", false},
-	{"hmt-lobby.nikke-kr.com", "港澳台网关", false},
-	{"hmt-match.nikke-kr.com", "港澳台网关", false},
-	{"us-lobby.nikke-kr.com", "北美网关", false},
-	{"us-match.nikke-kr.com", "北美网关", false},
+	{"nikke-jp.com", "主域名", DomainGroupCore, false},
+	{"nikke-kr.com", "主域名", DomainGroupCore, false},
+	{"nikke-en.com", "主域名", DomainGroupCore, false},
+	{"cloud.nikke-kr.com", "资源下载", DomainGroupCore, true},
+	{"cos-dev.nikke-kr.com", "资源下载", DomainGroupCore, true},
+	{"global-lobby.nikke-kr.com", "国际服网关", DomainGroupGlobal, false},
+	{"global-match.nikke-kr.com", "国际服网关", DomainGroupGlobal, false},
+	{"jp-lobby.nikke-kr.com", "日服网关", DomainGroupJP, false},
+	{"jp-match.nikke-kr.com", "日服网关", DomainGroupJP, false},
+	{"us-lobby.nikke-kr.com", "北美网关", DomainGroupUS, false},
+	{"us-match.nikke-kr.com", "北美网关", DomainGroupUS, false},
+	{"kr-lobby.nikke-kr.com", "韩服网关", DomainGroupKR, false},
+	{"kr-match.nikke-kr.com", "韩服网关", DomainGroupKR, false},
+	{"sea-lobby.nikke-kr.com", "东南亚网关", DomainGroupSEA, false},
+	{"sea-match.nikke-kr.com", "东南亚网关", DomainGroupSEA, false},
+	{"hmt-lobby.nikke-kr.com", "港澳台网关", DomainGroupHMT, false},
+	{"hmt-match.nikke-kr.com", "港澳台网关", DomainGroupHMT, false},
 }
 
 // Seeds 内置历史 IPv4 候选。

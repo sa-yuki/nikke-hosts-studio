@@ -11,7 +11,7 @@
   "info": {
     "companyName": "sa-yuki",
     "productName": "NIKKE Hosts Studio",
-    "productVersion": "0.3.2",
+    "productVersion": "1.0.0",
     "comments": "NIKKE 国际服 hosts 加速工作台 · Go + Wails",
     "copyright": "MIT License"
   }

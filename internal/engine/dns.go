@@ -227,6 +227,9 @@ func dnsCacheKey(domain string, qtype uint16) string {
 }
 
 func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
+	if qtype == 28 && !e.ipv6EgressOK() {
+		return []string{}
+	}
 	domain = normDomain(domain)
 	key := dnsCacheKey(domain, qtype)
 	e.cache.mu.Lock()
@@ -264,6 +267,9 @@ func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
 
 // dnsLookupAll 同时向所有可用的内置 IPv4 / IPv6 DNS 查询并合并去重。
 func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
+	if qtype == 28 && !e.ipv6EgressOK() {
+		return []string{}
+	}
 	domain = normDomain(domain)
 	key := dnsCacheKey(domain, qtype)
 	e.cache.mu.Lock()
@@ -370,9 +376,13 @@ func systemIPs(domain string, family int) []string {
 // family: 0 双栈 / 4 仅 IPv4 / 6 仅 IPv6。
 func (e *Engine) resolveIPs(domain string, family int) []string {
 	domain = normDomain(domain)
-	out := systemIPs(domain, family)
+	v6OK := e.ipv6EgressOK()
+	out := []string{}
+	if family != 6 || v6OK {
+		out = systemIPs(domain, family)
+	}
 	want4 := family == 0 || family == 4
-	want6 := family == 0 || family == 6
+	want6 := (family == 0 || family == 6) && v6OK
 	if want4 {
 		for _, ip := range e.dnsLookupAll(domain, 1) {
 			if !containsString(out, ip) {
@@ -391,7 +401,7 @@ func (e *Engine) resolveIPs(domain string, family int) []string {
 	for _, ip := range out {
 		if IPVersion(ip) == 4 {
 			v4 = append(v4, ip)
-		} else if IPVersion(ip) == 6 {
+		} else if IPVersion(ip) == 6 && v6OK {
 			v6 = append(v6, ip)
 		}
 	}
@@ -408,26 +418,55 @@ func (e *Engine) resolveIPs(domain string, family int) []string {
 	return res
 }
 
-// ipv6EgressOK 探测本机 IPv6 出口；结果缓存。
+// probeIPv6Egress 实际探测本机是否有可用的 IPv6 出口（并行探测，最长约 1 秒）。
+func (e *Engine) probeIPv6Egress() bool {
+	if e.ipv6Fn != nil {
+		return e.ipv6Fn()
+	}
+	results := make(chan bool, len(IPv6EgressProbes))
+	for _, ip := range IPv6EgressProbes {
+		go func(ip string) {
+			conn, err := net.DialTimeout("tcp6", net.JoinHostPort(ip, "443"), time.Second)
+			if err == nil {
+				_ = conn.Close()
+				results <- true
+				return
+			}
+			results <- false
+		}(ip)
+	}
+	for range IPv6EgressProbes {
+		if <-results {
+			return true
+		}
+	}
+	return false
+}
+
+// ipv6EgressOK 探测本机 IPv6 出口；结果短时缓存。
 func (e *Engine) ipv6EgressOK() bool {
+	now := time.Now()
 	e.cache.mu.Lock()
-	if e.cache.egress != nil {
+	if e.cache.egress != nil && now.Sub(e.cache.egressAt) < IPv6EgressCacheTTL*time.Second {
 		v := *e.cache.egress
 		e.cache.mu.Unlock()
 		return v
 	}
 	e.cache.mu.Unlock()
-	ok := false
-	for _, ip := range IPv6EgressProbes {
-		conn, err := net.DialTimeout("tcp6", net.JoinHostPort(ip, "443"), time.Second)
-		if err == nil {
-			_ = conn.Close()
-			ok = true
-			break
-		}
-	}
+	ok := e.probeIPv6Egress()
 	e.cache.mu.Lock()
 	e.cache.egress = &ok
+	e.cache.egressAt = time.Now()
+	e.cache.mu.Unlock()
+	return ok
+}
+
+// ProbeIPv6Egress 强制重新探测 IPv6 出口并刷新缓存（设置页手动探测用）。
+func (e *Engine) ProbeIPv6Egress() bool {
+	ok := e.probeIPv6Egress()
+	e.cache.mu.Lock()
+	e.cache.egress = &ok
+	e.cache.egressAt = time.Now()
 	e.cache.mu.Unlock()
 	return ok
 }
@@ -454,6 +493,9 @@ type DNSProbe struct {
 }
 
 func (e *Engine) testDNS(family int) []DNSProbe {
+	if family == 6 && !e.ipv6EgressOK() {
+		return []DNSProbe{}
+	}
 	servers := IPv4DNSServers
 	qtype := uint16(1)
 	if family == 6 {

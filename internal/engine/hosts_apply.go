@@ -53,6 +53,138 @@ func (e *Engine) Backups() []BackupInfo {
 	return out
 }
 
+// BackupDiffItem 描述恢复备份后某个 NIKKE 域名相对当前 hosts 的变化。
+type BackupDiffItem struct {
+	Domain string   `json:"domain"`
+	Before []string `json:"before"` // 当前 hosts 中的地址
+	After  []string `json:"after"`  // 备份中的地址
+}
+
+// BackupDiff 汇总恢复备份后 NIKKE 记录相对当前 hosts 的差异。
+type BackupDiff struct {
+	Added   []BackupDiffItem `json:"added"`   // 备份有、当前没有：恢复后新增
+	Removed []BackupDiffItem `json:"removed"` // 当前有、备份没有：恢复后移除
+	Changed []BackupDiffItem `json:"changed"` // 两边都有但地址不同
+	Same    []string         `json:"same"`    // 两边一致的域名
+}
+
+// BackupPreview 是历史 hosts 备份的预览内容。
+type BackupPreview struct {
+	BackupInfo
+	Lines      []string     `json:"lines"`
+	TotalLines int          `json:"totalLines"`
+	Records    []HostsEntry `json:"records"`
+	Truncated  bool         `json:"truncated"`
+	Diff       BackupDiff   `json:"diff"`
+}
+
+const backupPreviewMaxLines = 2000
+
+func nikkeIPsByDomain(records []HostsEntry) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range records {
+		if !containsString(out[r.Domain], r.IP) {
+			out[r.Domain] = append(out[r.Domain], r.IP)
+		}
+	}
+	for d := range out {
+		sort.Strings(out[d])
+	}
+	return out
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// diffNikkeRecords 对比当前 hosts（before）与备份（after）的 NIKKE 记录，按域名归组。
+func diffNikkeRecords(beforeRecords, afterRecords []HostsEntry) BackupDiff {
+	diff := BackupDiff{
+		Added:   []BackupDiffItem{},
+		Removed: []BackupDiffItem{},
+		Changed: []BackupDiffItem{},
+		Same:    []string{},
+	}
+	before := nikkeIPsByDomain(beforeRecords)
+	after := nikkeIPsByDomain(afterRecords)
+	seen := map[string]bool{}
+	domains := make([]string, 0, len(before)+len(after))
+	for d := range before {
+		seen[d] = true
+		domains = append(domains, d)
+	}
+	for d := range after {
+		if !seen[d] {
+			domains = append(domains, d)
+		}
+	}
+	sort.Strings(domains)
+	for _, d := range domains {
+		b, a := before[d], after[d]
+		switch {
+		case len(b) == 0:
+			diff.Added = append(diff.Added, BackupDiffItem{Domain: d, Before: []string{}, After: a})
+		case len(a) == 0:
+			diff.Removed = append(diff.Removed, BackupDiffItem{Domain: d, Before: b, After: []string{}})
+		case sameStringSlice(b, a):
+			diff.Same = append(diff.Same, d)
+		default:
+			diff.Changed = append(diff.Changed, BackupDiffItem{Domain: d, Before: b, After: a})
+		}
+	}
+	return diff
+}
+
+// PreviewBackup 读取指定备份并返回预览：原始行、NIKKE 记录及相对当前 hosts 的差异。
+// 只允许 backup 目录下已列出的 .bak 文件，避免路径穿越。
+func (e *Engine) PreviewBackup(backupName string) (*BackupPreview, error) {
+	var found *BackupInfo
+	for _, b := range e.Backups() {
+		if b.Name == backupName {
+			info := b
+			found = &info
+			break
+		}
+	}
+	if found == nil {
+		return nil, errors.New("备份不存在，请刷新")
+	}
+	raw, err := os.ReadFile(found.Path)
+	if err != nil {
+		return nil, fmt.Errorf("读取备份失败: %v", err)
+	}
+	text := strings.TrimPrefix(string(raw), "\uFEFF")
+	allLines := splitHostsLines(text)
+	lines := allLines
+	truncated := false
+	if len(lines) > backupPreviewMaxLines {
+		lines = lines[:backupPreviewMaxLines]
+		truncated = true
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	records := hostsRecordsFromText(text)
+	curText, _, _ := ReadHostsFile(e.paths.Hosts)
+	curRecords := hostsRecordsFromText(curText)
+	return &BackupPreview{
+		BackupInfo: *found,
+		Lines:      lines,
+		TotalLines: len(allLines),
+		Records:    records,
+		Truncated:  truncated,
+		Diff:       diffNikkeRecords(curRecords, records),
+	}, nil
+}
+
 // Recommendations 读取上次生成的推荐清单。
 func (e *Engine) Recommendations() []Entry {
 	recs, err := ParseMappingFile(e.paths.Recommended)
@@ -136,6 +268,10 @@ func (e *Engine) RunChildMode(args []string) bool {
 			if raw, err := os.ReadFile(args[i+1]); err == nil && json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &p) == nil && p.Restore != "" {
 				_ = e.doRestore(p.Restore)
 			}
+			return true
+		}
+		if a == "--clear" {
+			e.clearHosts()
 			return true
 		}
 	}
@@ -431,6 +567,180 @@ func (e *Engine) doRestore(src string) error {
 		_, _ = fmt.Fprintf(f, "\n=== %s ===\n%s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
 	}
 	return nil
+}
+
+// ---------- 一键清空 NIKKE hosts 配置 ----------
+
+// isNikkeHost 判断主机名是否属于本工具管理的 NIKKE 配置（与 hosts 页统计口径一致）。
+func isNikkeHost(host string) bool {
+	return strings.Contains(normDomain(host), "nikke")
+}
+
+// hostsHasNikkeLines 判断 hosts 文本里是否存在任何 NIKKE 相关记录行。
+func hostsHasNikkeLines(text string) bool {
+	for _, line := range splitHostsLines(text) {
+		rec := ParseHostsLine(line)
+		if rec == nil {
+			continue
+		}
+		for _, h := range rec.Hosts {
+			if isNikkeHost(h) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clearHosts 备份 -> 移除所有 NIKKE 相关记录（多域名行保留其它域名）-> 刷 DNS。
+// 由管理员子进程或已提权的界面调用，返回日志与实际移除的记录条数。
+func (e *Engine) clearHosts() ([]string, int) {
+	msgs := []string{}
+	emit := func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		msgs = append(msgs, line)
+		e.logf("%s", line)
+	}
+	if _, err := os.Stat(e.paths.Hosts); err != nil {
+		emit("找不到 hosts 文件")
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	raw, err := os.ReadFile(e.paths.Hosts)
+	if err != nil {
+		emit("读取 hosts 失败: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	text, bom, err := ReadHostsFile(e.paths.Hosts)
+	if err != nil {
+		emit("读取 hosts 失败: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	lines := splitHostsLines(text)
+	outLines := make([]string, 0, len(lines))
+	type pair struct{ domain, ip string }
+	removed := []pair{}
+	for _, line := range lines {
+		rec := ParseHostsLine(line)
+		if rec == nil {
+			outLines = append(outLines, line)
+			continue
+		}
+		touches := false
+		for _, h := range rec.Hosts {
+			if isNikkeHost(h) {
+				touches = true
+				break
+			}
+		}
+		if !touches {
+			outLines = append(outLines, line)
+			continue
+		}
+		keep := []string{}
+		for _, h := range rec.Hosts {
+			if isNikkeHost(h) {
+				removed = append(removed, pair{normDomain(h), rec.IP})
+			} else {
+				keep = append(keep, h)
+			}
+		}
+		if len(keep) == 0 {
+			continue
+		}
+		// 多域名行：只摘掉 NIKKE 域名，保留其它域名、缩进与行尾注释。
+		commentSuffix := ""
+		if rec.Comment != "" {
+			commentSuffix = " " + rec.Comment
+		}
+		outLines = append(outLines, rec.Indent+rec.IP+rec.Sep+strings.Join(keep, " ")+commentSuffix)
+	}
+	if len(removed) == 0 {
+		emit("hosts 中没有 NIKKE 相关记录，未做任何修改")
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	// 清空前先完整备份 hosts。
+	if err := os.MkdirAll(e.paths.BackupDir, 0o755); err != nil {
+		emit("创建备份目录失败，未清空: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	now := time.Now()
+	stamp := now.Format("20060102-150405") + fmt.Sprintf("-%06d", now.Nanosecond()/1000%1000000)
+	bak := filepath.Join(e.paths.BackupDir, "hosts-"+stamp+".bak")
+	if err := os.WriteFile(bak, raw, 0o644); err != nil {
+		emit("备份 hosts 失败，未清空: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	emit("已备份: %s", bak)
+	if err := WriteHostsFile(e.paths.Hosts, outLines, bom); err != nil {
+		emit("写入 hosts 失败: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, 0
+	}
+	domains := map[string]bool{}
+	for _, r := range removed {
+		domains[r.domain] = true
+	}
+	emit("完成：清空 NIKKE 记录 %d 条（涉及 %d 个域名），其它记录保持不变", len(removed), len(domains))
+	for _, r := range removed {
+		emit("  删 %-28s %s", r.domain, r.ip)
+	}
+	e.flushDNS()
+	emit("已刷新 DNS 缓存")
+	e.appendApplyLog(msgs)
+	return msgs, len(removed)
+}
+
+// ClearHosts 一键清空 hosts 中所有 NIKKE 相关记录（清空前自动备份，必要时提权）。
+func (e *Engine) ClearHosts() (*ActionResult, error) {
+	ctx, done, err := e.begin()
+	if err != nil {
+		return nil, err
+	}
+	_ = ctx
+	defer done()
+	text, _, rerr := ReadHostsFile(e.paths.Hosts)
+	if rerr != nil {
+		if os.IsNotExist(rerr) {
+			return nil, errors.New("找不到 hosts 文件")
+		}
+		return nil, fmt.Errorf("读取 hosts 失败: %v", rerr)
+	}
+	if !hostsHasNikkeLines(text) {
+		return &ActionResult{OK: true, Message: "hosts 中没有需要清空的 NIKKE 配置", Log: []string{"hosts 中没有 NIKKE 相关记录，未做任何修改"}}, nil
+	}
+	if IsAdmin() {
+		msgs, removed := e.clearHosts()
+		if removed == 0 {
+			return &ActionResult{OK: true, Message: "hosts 中没有需要清空的 NIKKE 配置", Log: msgs}, nil
+		}
+		return &ActionResult{OK: true, Message: fmt.Sprintf("已清空 %d 条 NIKKE 配置并刷新 DNS 缓存", removed), Log: msgs}, nil
+	}
+	prev := e.logSize()
+	e.logf("即将弹出 Windows 的『用户账户控制』窗口，请点【是】。")
+	ret, err := e.runElevated([]string{"--clear"})
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case ret == 1223:
+		return &ActionResult{Cancelled: true, Message: "你取消了授权，没有清空。"}, nil
+	case ret == 5:
+		return &ActionResult{Cancelled: true, Message: "系统拒绝了提权请求，没有清空。可以在 UAC 窗口出现时选择『是』后重试。"}, nil
+	case ret <= 32:
+		return &ActionResult{Message: fmt.Sprintf("发起提权失败（返回码 %d），没有清空。", ret)}, nil
+	}
+	e.logf("已发起提权，等待清空结果（最多 25 秒）...")
+	if e.waitForLog(prev, 25*time.Second) {
+		log := e.TailApplyLog(40)
+		return &ActionResult{OK: true, Message: "已清空 hosts 中的 NIKKE 配置并刷新 DNS 缓存", Log: log}, nil
+	}
+	return &ActionResult{Message: "没等到清空结果，可能 UAC 窗口被取消或还没点确认。可以用刷新查看当前 hosts 有没有变化。"}, nil
 }
 
 // ---------- 界面调用的写入 / 恢复流程 ----------

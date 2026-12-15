@@ -1,3 +1,23 @@
+NIKKE Hosts Studio is based on the design of nikke-hosts-tool
+(https://github.com/beijie318/nikke-hosts-tool), which is licensed under the MIT License:
+
+Copyright (c) 2026 nikke-hosts-tool contributors
+
+Portions of the version lookup and NKDB catalog handling were informed by
+EpinelPS (https://github.com/EpinelPS/EpinelPS), which is licensed under the
+GNU Affero General Public License v3.0 (AGPL-3.0):
+
+Copyright (c) EpinelPS contributors
+
+This project references only the location of EpinelPS's publicly published
+gameconfig.json data and the documented NKDB file format. The NKDB parsing and
+decryption code in this project is an independent implementation written with
+the Go standard library; no EpinelPS source code was copied, and this project
+does not modify, derive from, or distribute the EpinelPS program. The AGPL-3.0
+terms apply to EpinelPS itself and do not extend to this project.
+
+---
+
 MIT License
 
 Copyright (c) 2026 nikke-hosts-studio contributors

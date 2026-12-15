@@ -29,11 +29,12 @@ type discEntry struct {
 type engineCache struct {
 	mu sync.Mutex
 	// DNS
-	dnsAll  map[string][]string
-	doh     map[string][]string
-	dnsDead map[string]bool
-	dohDead map[string]bool
-	egress  *bool
+	dnsAll   map[string][]string
+	doh      map[string][]string
+	dnsDead  map[string]bool
+	dohDead  map[string]bool
+	egress   *bool
+	egressAt time.Time
 	// 本地检测缓存
 	quick map[string]quickEntry
 	lat   map[string]quickEntry
@@ -60,6 +61,7 @@ type Engine struct {
 	// 测试钩子：为空时走真实系统调用。
 	flushFn  func()
 	lookupFn func(domain string) ([]string, error)
+	ipv6Fn   func() bool
 }
 
 // New 以给定路径集合创建引擎；emit 可为 nil（单元测试）。
@@ -134,6 +136,7 @@ func (e *Engine) begin() (context.Context, func(), error) {
 // ---------- IP 写入模式配置 ----------
 
 // LoadIPMode 读取写入模式：config.json < 环境变量 NIKKE_TOOL_IP_MODE。
+// 没有可用 IPv6 出口时，需要 IPv6 的模式自动降级为仅 IPv4。
 func (e *Engine) LoadIPMode() string {
 	mode := "auto"
 	if raw, err := os.ReadFile(e.paths.ConfigFile); err == nil {
@@ -147,7 +150,19 @@ func (e *Engine) LoadIPMode() string {
 	if env := strings.ToLower(strings.TrimSpace(os.Getenv("NIKKE_TOOL_IP_MODE"))); validIPMode(env) {
 		mode = env
 	}
+	return e.effectiveIPMode(mode)
+}
+
+// normalizeIPMode 在没有 IPv6 出口时把仅 IPv6 / 双栈模式降级为仅 IPv4。
+func normalizeIPMode(mode string, ipv6OK bool) string {
+	if !ipv6OK && (mode == "ipv6" || mode == "both") {
+		return "ipv4"
+	}
 	return mode
+}
+
+func (e *Engine) effectiveIPMode(mode string) string {
+	return normalizeIPMode(mode, e.ipv6EgressOK())
 }
 
 func validIPMode(mode string) bool {
@@ -184,6 +199,9 @@ func (e *Engine) saveIPMode(mode string) bool {
 func (e *Engine) SaveIPMode(mode string) error {
 	if !validIPMode(mode) {
 		return errors.New("未知的 IP 模式")
+	}
+	if !e.ipv6EgressOK() && (mode == "ipv6" || mode == "both") {
+		return errors.New("本机没有可用的 IPv6 出口，IPv6 相关功能已自动禁用")
 	}
 	if !e.saveIPMode(mode) {
 		return errors.New("无法保存 IP 模式，请检查目录权限")

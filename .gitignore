@@ -21,6 +21,11 @@ ipv6-seeds.txt
 
 # ---- 测试临时目录 ----
 .test-tmp-*/
+.tmp-icon/
+.playwright-cli/
+
+# ---- 本地工具数据 ----
+.workbuddy/
 
 # ---- 构建产物 ----
 build/
