@@ -1,0 +1,192 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+type quickEntry struct {
+	at time.Time
+	ms *int
+}
+
+type certEntry struct {
+	at   time.Time
+	cert CertResult
+}
+
+type discEntry struct {
+	at  time.Time
+	ips []string
+}
+
+type engineCache struct {
+	mu sync.Mutex
+	// DNS
+	dnsAll  map[string][]string
+	doh     map[string][]string
+	dnsDead map[string]bool
+	dohDead map[string]bool
+	egress  *bool
+	// 本地检测缓存
+	quick map[string]quickEntry
+	lat   map[string]quickEntry
+	cert  map[string]certEntry
+	// 动态发现缓存
+	cfV6   map[string]discEntry
+	cfV4   map[string]discEntry
+	eoV6   map[string]discEntry
+	eoPool *discEntry
+}
+
+// Engine 是完整的检测引擎。所有状态都在 Engine 实例内，便于测试与嵌入。
+type Engine struct {
+	paths Paths
+
+	mu     sync.Mutex
+	busy   bool
+	cancel context.CancelFunc
+	emit   func(event string, data any)
+
+	cache   *engineCache
+	v6Seeds map[string][]string
+
+	// 测试钩子：为空时走真实系统调用。
+	flushFn  func()
+	lookupFn func(domain string) ([]string, error)
+}
+
+// New 以给定路径集合创建引擎；emit 可为 nil（单元测试）。
+func New(paths Paths, emit func(event string, data any)) *Engine {
+	if emit == nil {
+		emit = func(string, any) {}
+	}
+	e := &Engine{
+		paths:   paths,
+		emit:    emit,
+		v6Seeds: map[string][]string{},
+		cache: &engineCache{
+			dnsAll: map[string][]string{}, doh: map[string][]string{},
+			dnsDead: map[string]bool{}, dohDead: map[string]bool{},
+			quick: map[string]quickEntry{}, lat: map[string]quickEntry{}, cert: map[string]certEntry{},
+			cfV6: map[string]discEntry{}, cfV4: map[string]discEntry{}, eoV6: map[string]discEntry{},
+		},
+	}
+	e.reloadV6Seeds()
+	return e
+}
+
+// Paths 返回引擎使用的路径集合（只读副本）。
+func (e *Engine) Paths() Paths { return e.paths }
+
+func (e *Engine) logf(format string, args ...any) {
+	e.emit("engine:log", fmt.Sprintf(format, args...))
+}
+
+func (e *Engine) emitProgress(phase, domain string, index, total, percent int, message string) {
+	e.emit("engine:progress", map[string]any{
+		"phase": phase, "domain": domain, "index": index, "total": total,
+		"percent": percent, "message": message,
+	})
+}
+
+// Busy 报告是否有任务在运行。
+func (e *Engine) Busy() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.busy
+}
+
+// Cancel 取消当前任务（检测或提权等待）。
+func (e *Engine) Cancel() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cancel != nil {
+		e.cancel()
+	}
+}
+
+// begin 占用引擎；已有任务时返回错误。
+func (e *Engine) begin() (context.Context, func(), error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.busy {
+		return nil, nil, errors.New("已有任务在运行")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.busy = true
+	e.cancel = cancel
+	done := func() {
+		cancel()
+		e.mu.Lock()
+		e.busy, e.cancel = false, nil
+		e.mu.Unlock()
+	}
+	return ctx, done, nil
+}
+
+// ---------- IP 写入模式配置 ----------
+
+// LoadIPMode 读取写入模式：config.json < 环境变量 NIKKE_TOOL_IP_MODE。
+func (e *Engine) LoadIPMode() string {
+	mode := "auto"
+	if raw, err := os.ReadFile(e.paths.ConfigFile); err == nil {
+		var cfg map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &cfg) == nil {
+			if v, ok := cfg["ip_mode"].(string); ok && validIPMode(v) {
+				mode = v
+			}
+		}
+	}
+	if env := strings.ToLower(strings.TrimSpace(os.Getenv("NIKKE_TOOL_IP_MODE"))); validIPMode(env) {
+		mode = env
+	}
+	return mode
+}
+
+func validIPMode(mode string) bool {
+	for _, m := range IPModes {
+		if m == mode {
+			return true
+		}
+	}
+	return false
+}
+
+// saveIPMode 保存写入模式到 config.json。
+func (e *Engine) saveIPMode(mode string) bool {
+	if !validIPMode(mode) {
+		return false
+	}
+	cfg := map[string]any{}
+	if raw, err := os.ReadFile(e.paths.ConfigFile); err == nil {
+		var old map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &old) == nil && old != nil {
+			cfg = old
+		}
+	}
+	cfg["ip_mode"] = mode
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return false
+	}
+	data = append(data, '\n')
+	return os.WriteFile(e.paths.ConfigFile, data, 0o644) == nil
+}
+
+// SaveIPMode 保存写入模式（供界面切换模式时调用）。
+func (e *Engine) SaveIPMode(mode string) error {
+	if !validIPMode(mode) {
+		return errors.New("未知的 IP 模式")
+	}
+	if !e.saveIPMode(mode) {
+		return errors.New("无法保存 IP 模式，请检查目录权限")
+	}
+	return nil
+}

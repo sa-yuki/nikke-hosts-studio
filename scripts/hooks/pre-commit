@@ -1,0 +1,132 @@
+#!/bin/sh
+# pre-commit 钩子：提交前自动检查（纯 Shell，无额外运行时依赖）
+# ============================================================
+# 拦截三类问题：
+#   1. 敏感信息泄露（密钥 / Token / 密码 / 真实邮箱 / 私网 IP / 本机用户名）
+#   2. 超大文件（> 1 MB，通常是误打包的二进制）
+#   3. 仅大小写不同的同名文件（Windows 提交到 Linux 仓库会冲突）
+#
+# 绕过方式（不推荐）：git commit --no-verify
+# 需要 Git for Windows 自带的 sh / grep / awk。
+
+MAX_SIZE=1048576
+
+# 只检查这些扩展名的内容（其余视为二进制跳过）
+is_text_file() {
+    case "$1" in
+        *.md|*.txt|*.ps1|*.json|*.csv|*.yml|*.yaml|*.toml|*.cfg|*.ini|\
+        *.js|*.ts|*.css|*.html|*.go|*.mod|*.sum) return 0 ;;
+        */.gitignore|.gitignore|LICENSE|LICENSE.*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# 强规则：密钥 / Token / 密码 / 私钥 / 真实邮箱（ERE）
+SECRET_RE='(AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{20,}|sk-sp-[A-Za-z0-9]{20,}|LTAI[0-9A-Za-z]{12,}|-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----|(password|passwd|pwd)[[:space:]]*[:=][[:space:]]*['"'"'"][^'"'"'"]{4,}['"'"'"]|(api[_-]?key|apikey|secret|access[_-]?token|auth[_-]?token)[[:space:]]*[:=][[:space:]]*['"'"'"][^'"'"'"]{8,}['"'"'"]|[A-Za-z0-9._%+-]+@(qq|163|126|gmail|outlook|hotmail|yahoo|icloud)\.(com|cn|net)'
+
+# 弱规则：私网 IP / 本机用户路径。Go 源码与测试夹具会用到保留网段示例，跳过 .go 文件。
+WEAK_RE='(^|[^0-9])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3})([^0-9]|$)|[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9_-]+'
+
+# 白名单：这些内容不算泄露
+WHITELIST_RE='127\.0\.0\.1|0\.0\.0\.0|@users\.noreply\.github\.com|@example\.(com|org)|<[^>]*>'
+
+files=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR 2>/dev/null) || exit 1
+[ -n "$files" ] || exit 0
+
+problems=""
+count=0
+add_problem() {
+    problems="${problems}  ✗ $1
+"
+}
+
+# ---- 1. 超大文件 ----
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    count=$((count + 1))
+    size=$(git cat-file -s ":$f" 2>/dev/null) || continue
+    if [ "$size" -gt "$MAX_SIZE" ]; then
+        mb=$(awk -v s="$size" 'BEGIN { printf "%.1f", s / 1048576 }')
+        add_problem "$f：${mb} MB，超过 1 MB 上限
+          → 二进制文件应放到 GitHub Releases，不要进仓库"
+    fi
+done <<EOF
+$files
+EOF
+
+# ---- 2. 敏感信息 ----
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    is_text_file "$f" || continue
+    git cat-file -e ":$f" 2>/dev/null || continue
+    text=$(git show ":$f" 2>/dev/null | grep -aEv "$WHITELIST_RE")
+    hits=$(printf '%s\n' "$text" | grep -aniE "$SECRET_RE")
+    case "$f" in
+        *.go) ;;
+        *)
+            weak=$(printf '%s\n' "$text" | grep -aniE "$WEAK_RE")
+            if [ -n "$weak" ]; then
+                if [ -n "$hits" ]; then
+                    hits="${hits}
+${weak}"
+                else
+                    hits="$weak"
+                fi
+            fi
+            ;;
+    esac
+    [ -n "$hits" ] || continue
+    old_ifs=$IFS
+    IFS='
+'
+    for hit in $hits; do
+        lineno=${hit%%:*}
+        line=${hit#*:}
+        line=$(printf '%s' "$line" | cut -c1-100)
+        add_problem "$f:$lineno  疑似敏感信息
+          $line"
+    done
+    IFS=$old_ifs
+done <<EOF
+$files
+EOF
+
+# ---- 3. 大小写冲突 ----
+conflicts=$(printf '%s\n' "$files" | awk '
+    {
+        low = tolower($0)
+        if (low in seen && seen[low] != $0) {
+            print seen[low] "|" $0
+        } else {
+            seen[low] = $0
+        }
+    }')
+if [ -n "$conflicts" ]; then
+    old_ifs=$IFS
+    IFS='
+'
+    for pair in $conflicts; do
+        a=${pair%%|*}
+        b=${pair#*|}
+        add_problem "文件名冲突（仅大小写不同）：
+          $a
+          $b
+          → Windows 上会覆盖，Linux 上是两个文件"
+    done
+    IFS=$old_ifs
+fi
+
+# ---- 输出 ----
+if [ -z "$problems" ]; then
+    printf '[pre-commit] 检查通过（%d 个文件）\n' "$count"
+    exit 0
+fi
+
+printf '%s\n' "================================================================"
+printf '%s\n' " 提交被拦截，发现以下问题："
+printf '%s\n' "================================================================"
+printf '%s' "$problems"
+printf '%s\n' ""
+printf '%s\n' " 确认无误后可以用：git commit --no-verify 跳过检查"
+printf '%s\n' "================================================================"
+exit 1

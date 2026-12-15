@@ -1,0 +1,417 @@
+package engine
+
+import (
+	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ---------- TCP 延迟 ----------
+
+func dialTCP(ip string, port int, timeout time.Duration) (net.Conn, error) {
+	return net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(port)), timeout)
+}
+
+// quickTCP 一次短超时 TCP 预检，返回毫秒；失败返回 nil。
+func (e *Engine) quickTCP(ip string) *int {
+	now := time.Now()
+	e.cache.mu.Lock()
+	if c, ok := e.cache.quick[ip]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
+		e.cache.mu.Unlock()
+		return c.ms
+	}
+	e.cache.mu.Unlock()
+	var ms *int
+	t0 := time.Now()
+	conn, err := dialTCP(ip, DefaultPort, 800*time.Millisecond)
+	if err == nil {
+		v := int(time.Since(t0).Milliseconds())
+		ms = &v
+		_ = conn.Close()
+	}
+	e.cache.mu.Lock()
+	e.cache.quick[ip] = quickEntry{at: now, ms: ms}
+	e.cache.mu.Unlock()
+	return ms
+}
+
+// tcpMs 测 TCP 443 建连耗时，预热 1 次后测 4 次取最优值（毫秒）。
+func tcpMs(ip string, port int, rounds, warmup int, timeout time.Duration) *int {
+	var best *int
+	for i := 0; i < warmup+rounds; i++ {
+		t0 := time.Now()
+		conn, err := dialTCP(ip, port, timeout)
+		if err == nil {
+			dt := int(time.Since(t0).Milliseconds())
+			_ = conn.Close()
+			if i >= warmup && (best == nil || dt < *best) {
+				v := dt
+				best = &v
+			}
+		}
+	}
+	return best
+}
+
+// tcpMsCached 完整延迟测量按 IP 缓存，多个域名共用同一批边缘时只测一次。
+func (e *Engine) tcpMsCached(ip string) *int {
+	now := time.Now()
+	e.cache.mu.Lock()
+	if c, ok := e.cache.lat[ip]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
+		e.cache.mu.Unlock()
+		return c.ms
+	}
+	e.cache.mu.Unlock()
+	ms := tcpMs(ip, DefaultPort, LatencyRounds, LatencyWarmup, LatencyTimeoutMS*time.Millisecond)
+	e.cache.mu.Lock()
+	e.cache.lat[ip] = quickEntry{at: now, ms: ms}
+	e.cache.mu.Unlock()
+	return ms
+}
+
+// ---------- TLS 证书校验 ----------
+
+// 状态常量（内部与前端共用中文文案，便于对照旧版输出）。
+const (
+	CertOK       = "OK"
+	CertExpired  = "过期"
+	CertMismatch = "域名不符"
+	CertUntrust  = "不受信"
+	CertFail     = "失败"
+)
+
+// StrictTLSCheck 严格校验证书链 + 域名 + 有效期。
+// 返回状态（OK/过期/域名不符/不受信/失败）与说明。
+func strictTLSCheck(ip, domain string, timeout time.Duration) (string, string) {
+	dialer := &net.Dialer{Timeout: timeout}
+	cfg := &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12}
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip, "443"), cfg)
+	if err == nil {
+		_ = conn.Close()
+		return CertOK, ""
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	msg := strings.ToLower(err.Error())
+	var cie x509.CertificateInvalidError
+	if errors.As(err, &cie) && cie.Reason == x509.Expired {
+		return CertExpired, certDates(ip, domain)
+	}
+	var he x509.HostnameError
+	if errors.As(err, &he) {
+		return CertMismatch, ""
+	}
+	var uae x509.UnknownAuthorityError
+	if errors.As(err, &uae) {
+		return CertUntrust, ""
+	}
+	switch {
+	case strings.Contains(msg, "expired"):
+		return CertExpired, certDates(ip, domain)
+	case strings.Contains(msg, "x509: certificate is valid for") || strings.Contains(msg, "certificate is not valid for"):
+		return CertMismatch, ""
+	case strings.Contains(msg, "unknown authority") || strings.Contains(msg, "not trusted"):
+		return CertUntrust, ""
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "deadline exceeded"):
+		return CertFail, "连接超时"
+	case strings.Contains(msg, "no such host"):
+		return CertFail, "解析失败"
+	}
+	note := err.Error()
+	if len(note) > 60 {
+		note = note[:60]
+	}
+	return CertFail, note
+}
+
+// certDates 取证书的生效 / 过期时间，用于报错说明。
+func certDates(ip, domain string) string {
+	dialer := &net.Dialer{Timeout: 6 * time.Second}
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip, "443"), &tls.Config{
+		ServerName:         domain,
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return ""
+	}
+	defer conn.Close()
+	certs := conn.ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return ""
+	}
+	c := certs[0]
+	return fmt.Sprintf("有效期 %s ~ %s", c.NotBefore.UTC().Format("2006-01-02 15:04"), c.NotAfter.UTC().Format("2006-01-02 15:04"))
+}
+
+// CertResult 是带缓存和前端展示信息的证书校验结果。
+type CertResult struct {
+	Text  string `json:"text"`  // OK / 过期 / 不符 / 不受信 / 失败
+	State string `json:"state"` // ok / invalid / mismatch / fail
+	Note  string `json:"note"`
+	OK    bool   `json:"ok"`
+}
+
+func (e *Engine) certCheck(ip, domain string) CertResult {
+	domain = normDomain(domain)
+	key := ip + "|" + domain
+	now := time.Now()
+	e.cache.mu.Lock()
+	if c, ok := e.cache.cert[key]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
+		e.cache.mu.Unlock()
+		return c.cert
+	}
+	e.cache.mu.Unlock()
+	chain, note := strictTLSCheck(ip, domain, 3*time.Second)
+	var res CertResult
+	switch chain {
+	case CertOK:
+		res = CertResult{Text: "OK", State: "ok", OK: true}
+	case CertExpired:
+		res = CertResult{Text: "过期", State: "invalid", Note: prefixNote(note)}
+	case CertMismatch:
+		res = CertResult{Text: "不符", State: "mismatch"}
+	case CertUntrust:
+		res = CertResult{Text: "不受信", State: "invalid"}
+	default:
+		res = CertResult{Text: "失败", State: "fail", Note: prefixNote(note)}
+	}
+	e.cache.mu.Lock()
+	e.cache.cert[key] = certEntry{at: now, cert: res}
+	e.cache.mu.Unlock()
+	return res
+}
+
+func prefixNote(note string) string {
+	if note == "" {
+		return ""
+	}
+	return note
+}
+
+// ---------- HTTP Range 下载测速 ----------
+
+// readHTTPRange 严格验证 HTTP Range 响应，返回实际完整收到的字节数与耗时。
+// start 为请求起始偏移，length 为请求长度。非 206、Content-Range 不符、
+// Content-Length 不符、超时或响应不完整一律返回 0。
+func readHTTPRange(conn net.Conn, start, length int64, timeoutCap time.Duration) (int64, time.Duration) {
+	t0 := time.Now()
+	deadline := t0.Add(timeoutCap)
+	_ = conn.SetDeadline(deadline)
+	fail := func() (int64, time.Duration) { return 0, time.Since(t0) }
+	br := bufio.NewReaderSize(conn, 64*1024)
+	statusLine, err := readLineLimited(br, 8192)
+	if err != nil {
+		return fail()
+	}
+	parts := strings.Fields(statusLine)
+	if len(parts) < 2 || parts[1] != "206" {
+		return fail()
+	}
+	headers := map[string]string{}
+	for {
+		line, err := readLineLimited(br, 8192)
+		if err != nil {
+			return fail()
+		}
+		if line == "" {
+			break
+		}
+		if i := strings.IndexByte(line, ':'); i > 0 {
+			headers[strings.ToLower(strings.TrimSpace(line[:i]))] = strings.TrimSpace(line[i+1:])
+		}
+	}
+	expectedRange := fmt.Sprintf("bytes %d-%d/", start, start+length-1)
+	if !strings.HasPrefix(strings.ToLower(headers["content-range"]), strings.ToLower(expectedRange)) {
+		return fail()
+	}
+	cl, err := strconv.ParseInt(headers["content-length"], 10, 64)
+	if err != nil || cl != length {
+		return fail()
+	}
+	buf := make([]byte, 32*1024)
+	var got int64
+	for got < length {
+		want := int64(len(buf))
+		if length-got < want {
+			want = length - got
+		}
+		n, rerr := br.Read(buf[:want])
+		got += int64(n)
+		if rerr != nil {
+			if got == length {
+				break
+			}
+			return fail()
+		}
+	}
+	elapsed := time.Since(t0)
+	if elapsed <= 0 {
+		elapsed = time.Microsecond
+	}
+	return got, elapsed
+}
+
+func readLineLimited(br *bufio.Reader, limit int) (string, error) {
+	line, err := br.ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	if len(line) > limit {
+		return "", errors.New("line too long")
+	}
+	line = strings.TrimSuffix(line, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	return line, nil
+}
+
+// downloadRange 返回实际完整下载字节数和耗时；不完整响应一律失败。
+func downloadRange(ip, domain, path string, maxBytes int64, start int64) (int64, time.Duration) {
+	dialer := &net.Dialer{Timeout: 6 * time.Second}
+	raw, err := dialer.Dial("tcp", net.JoinHostPort(ip, "443"))
+	if err != nil {
+		return 0, 0
+	}
+	conn := tls.Client(raw, &tls.Config{ServerName: domain, InsecureSkipVerify: true})
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+		return 0, 0
+	}
+	if err := conn.Handshake(); err != nil {
+		return 0, 0
+	}
+	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%d-%d\r\n"+
+		"User-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+		path, domain, start, start+maxBytes-1)
+	if _, err := conn.Write([]byte(req)); err != nil {
+		return 0, 0
+	}
+	return readHTTPRange(conn, start, maxBytes, SpeedTimeCap*time.Second)
+}
+
+// downloadOnce 完整 Range 下载的 KB/s；失败返回 nil。
+func downloadOnce(ip, domain, path string, maxBytes int64) *int {
+	received, elapsed := downloadRange(ip, domain, path, maxBytes, 0)
+	if received != maxBytes || elapsed <= 0 {
+		return nil
+	}
+	v := int(float64(received) / elapsed.Seconds() / 1024)
+	if v <= 0 {
+		v = 1
+	}
+	return &v
+}
+
+// downloadKbps 多次采样取最好值，返回 (最好KB/s, 全部采样)。
+func downloadKbps(ip, domain, path string) (*int, []int) {
+	if path == "" {
+		return nil, []int{}
+	}
+	samples := []int{}
+	var best *int
+	for i := 0; i < SpeedSamples; i++ {
+		if v := downloadOnce(ip, domain, path, SpeedBytes); v != nil {
+			samples = append(samples, *v)
+			if best == nil || *v > *best {
+				b := *v
+				best = &b
+			}
+		}
+		if i+1 < SpeedSamples {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	return best, samples
+}
+
+// downloadMulti 多连接并发测速，只聚合完整 Range 实际收到的字节数。
+func downloadMulti(ip, domain, path string, threads int, bytesEach int64) (*int, int) {
+	if path == "" || threads <= 0 {
+		return nil, 0
+	}
+	type res struct {
+		n int64
+	}
+	results := make([]res, threads)
+	var wg sync.WaitGroup
+	t0 := time.Now()
+	for i := 0; i < threads; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			n, _ := downloadRange(ip, domain, path, bytesEach, int64(i)*bytesEach)
+			results[i] = res{n}
+		}(i)
+	}
+	wg.Wait()
+	elapsed := time.Since(t0).Seconds()
+	if elapsed < 0.001 {
+		elapsed = 0.001
+	}
+	var received int64
+	ok := 0
+	for _, r := range results {
+		if r.n == bytesEach {
+			received += r.n
+			ok++
+		}
+	}
+	if ok == 0 {
+		return nil, 0
+	}
+	v := int(float64(received) / elapsed / 1024)
+	return &v, ok
+}
+
+// pathWorks 验证资源路径支持 Range，且返回精确的 1KB 分段。
+func (e *Engine) pathWorks(path, host string) bool {
+	if host == "" {
+		host = "cloud.nikke-kr.com"
+	}
+	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
+		dialer := &net.Dialer{Timeout: 6 * time.Second}
+		raw, err := dialer.Dial("tcp", net.JoinHostPort(ip, "443"))
+		if err != nil {
+			continue
+		}
+		conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+		_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
+		if err := conn.Handshake(); err != nil {
+			_ = conn.Close()
+			continue
+		}
+		req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=0-1023\r\n"+
+			"User-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host)
+		_, werr := conn.Write([]byte(req))
+		var received int64
+		if werr == nil {
+			received, _ = readHTTPRange(conn, 0, 1024, 6*time.Second)
+		}
+		_ = conn.Close()
+		if received == 1024 {
+			return true
+		}
+	}
+	return false
+}
+
+// downloadHost 在 host 解析出的所有地址里找一个能下载的（IPv4 优先）。
+func (e *Engine) downloadHost(host, path string) (string, *int) {
+	for _, ip := range preferIPv4(e.resolveIPs(host, 0)) {
+		// 下载路径必须能通过证书校验；这里仍按原逻辑直接尝试 Range 下载。
+		if kbps := downloadOnce(ip, host, path, SpeedBytes); kbps != nil {
+			return ip, kbps
+		}
+	}
+	return "", nil
+}

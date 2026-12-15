@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>NIKKE Hosts Studio</title>
+  <script>
+    // 在样式加载前确定主题，避免首屏闪烁：手动偏好 > URL 预览参数 > 系统偏好
+    (function () {
+      var pref = 'auto';
+      try { pref = localStorage.getItem('nikke.theme') || 'auto'; } catch (e) {}
+      if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
+      try {
+        var q = new URLSearchParams(location.search).get('theme');
+        if (q === 'light' || q === 'dark' || q === 'auto') pref = q;
+      } catch (e) {}
+      var dark = pref === 'dark' || (pref === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main">
+      <header class="topbar" id="topbar"></header>
+      <section class="view" id="view" tabindex="-1"></section>
+    </main>
+  </div>
+  <div id="overlay-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

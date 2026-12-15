@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"os/exec"
+
+	"github.com/sa-yuki/nikke-hosts-studio/internal/engine"
+)
+
+// App 暴露给前端的绑定方法集合。
+type App struct {
+	ctx    context.Context
+	engine *engine.Engine
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+}
+
+// GetState 返回当前 hosts、推荐清单、备份、候选与配置等完整本地状态。
+func (a *App) GetState() engine.State {
+	return a.engine.GetState()
+}
+
+// Scan 执行一次检测（可取消），进度与日志通过 engine:* 事件推送。
+func (a *App) Scan(req engine.ScanRequest) (*engine.ScanResult, error) {
+	return a.engine.Scan(req)
+}
+
+// Cancel 取消正在运行的检测或等待中的提权操作。
+func (a *App) Cancel() {
+	a.engine.Cancel()
+}
+
+// SaveMode 保存 IP 版本写入模式。
+func (a *App) SaveMode(mode string) error {
+	return a.engine.SaveIPMode(mode)
+}
+
+// Apply 把推荐清单写入 hosts（必要时弹出 UAC）。
+func (a *App) Apply(entries []engine.Entry) (*engine.ActionResult, error) {
+	return a.engine.Apply(entries)
+}
+
+// Restore 从指定备份恢复 hosts（必要时弹出 UAC）。
+func (a *App) Restore(backupName string) (*engine.ActionResult, error) {
+	return a.engine.Restore(backupName)
+}
+
+// CheckDefaults 对 hosts 现有记录与内置默认地址做体检。
+func (a *App) CheckDefaults() (*engine.DefaultCheckResult, error) {
+	return a.engine.CheckDefaults()
+}
+
+// ApplyMapping 把指定映射写入 hosts（体检后补入缺失项）。
+func (a *App) ApplyMapping(entries []engine.Entry) (*engine.ActionResult, error) {
+	return a.engine.ApplyMapping(entries)
+}
+
+// AddV6Seed 追加手填 IPv6 候选并立即测试。
+func (a *App) AddV6Seed(domain, ip string) (*engine.SeedTestResult, error) {
+	return a.engine.AddV6Seed(domain, ip)
+}
+
+// RemoveV6Seed 删除一条手填 IPv6 候选。
+func (a *App) RemoveV6Seed(domain, ip string) error {
+	return a.engine.RemoveV6Seed(domain, ip)
+}
+
+// SetSpeedPath 设置或清除 cloud 测速路径缓存（"0" 表示清除）。
+func (a *App) SetSpeedPath(raw string) (*engine.SpeedPathResult, error) {
+	return a.engine.SetSpeedPath(raw)
+}
+
+// TestDNS 测试内置公共 DNS 的响应（family: 4 / 6）。
+func (a *App) TestDNS(family int) []engine.DNSProbe {
+	return a.engine.TestDNS(family)
+}
+
+// TestIPv6Egress 探测本机是否有可用的 IPv6 出口。
+func (a *App) TestIPv6Egress() bool {
+	return a.engine.IPv6EgressOK()
+}
+
+// OpenDataDir 在资源管理器中打开程序数据目录。
+func (a *App) OpenDataDir() {
+	_ = exec.Command("explorer", a.engine.Paths().Base).Start()
+}
