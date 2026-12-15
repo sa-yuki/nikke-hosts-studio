@@ -26,6 +26,7 @@ ipv6-seeds.txt
 
 # ---- 本地工具数据 ----
 .workbuddy/
+.workbuddy-ai/
 
 # ---- 构建产物 ----
 build/
