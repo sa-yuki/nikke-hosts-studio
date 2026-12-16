@@ -121,6 +121,10 @@ $env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
 
 界面预览：用任意静态服务器打开 `frontend/`（例如 `npx serve frontend`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面。
 
+移动端链路：前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`，原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件。契约测试无需 Android 环境：`node --test scripts/mobile-bridge.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
+
+GitHub Actions 在 `main` 推送、PR 与 tag 上同时产出 Windows 与 Android 包：Android 作业先用 gomobile 生成 `nikkeengine.aar`，再打 `arm64-v8a` Debug APK（`app-debug.apk`），产物见 Actions Artifacts；打 tag 时 APK 与校验和会附到 Release。
+
 ### 项目结构
 
 ```
@@ -131,9 +135,19 @@ internal/engine/         纯 Go 检测引擎
   catalog.go / nkdb.go   版本与清单查询、日志扫描、NKDB 解密、测速样本选择
   discovery.go           CloudFront / EdgeOne 动态边缘发现与缓存
   scan.go                扫描流程、排名与推荐文件生成
-  hosts.go / hosts_apply.go  hosts 解析、备份、改写、UAC 提权与恢复
+  hosts.go / hosts_apply.go  hosts 解析、备份、改写与恢复流程（公共部分）
+  hosts_apply_windows.go     UAC 提权、ipconfig 刷新（Windows 专属）
+  hosts_apply_other.go       非 Windows 桩：写入流程返回明确错误，由平台加速层接管
+  catalog_windows.go / catalog_other.go  游戏日志扫描（Windows）/ 空实现（Android 等走云端清单回退）
   defaults.go / extras.go    地址体检、状态汇总、IPv6 候选、测速路径
+mobile/                   Android gomobile 封装（JSON 调用 + 事件回调，不含 Windows 逻辑）
+android/                  Android 最小 WebView 壳（MainActivity + EngineBridge，加载 frontend/ 并接 mobile/）
 frontend/                原生 HTML / CSS / ES Modules 界面（内嵌进 exe）
+  app.js                 入口：store、渲染调度、启动流程与 demo 查询参数
+  core/                  常量 / 图标 / DOM 辅助 / 选择器 / store / 初始 state / 主题 / 外壳 / 通用组件
+  views/                 7 个页面视图（scan / config / recommend / hosts / backups / defaults / settings）
+  actions/               异步动作（workflow / settings）、弹窗（modal / preview）、事件委托（events）
+  api.js                 三端桥适配（Wails / Android NikkeNative / 演示模式），无 DOM 依赖
 assets/                  应用图标
 scripts/                 预提交钩子与安装脚本
 ```

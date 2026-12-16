@@ -1,0 +1,86 @@
+# ---------------------------------------------------------------------------
+# Build Debug APK for NIKKE Hosts Studio Android shell (WebView + gomobile).
+# Steps: gomobile bind ./mobile -> android\app\libs\nikkeengine.aar -> gradle assembleDebug
+#
+# Requirements:
+#   - Go 1.23+
+#   - JDK 17+ and Gradle 8.9+ (or Android Studio with a Gradle wrapper)
+#   - Android SDK: platform android-35, build-tools
+#   - Android NDK (r26+), env ANDROID_NDK_HOME; SDK via ANDROID_HOME / ANDROID_SDK_ROOT
+#   - gomobile CLI (auto-installed to GOPATH\bin when missing)
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
+# Output:
+#   android\app\build\outputs\apk\debug\app-debug.apk
+# ---------------------------------------------------------------------------
+$ErrorActionPreference = "Stop"
+$root = Split-Path $PSScriptRoot -Parent
+
+function Find-Go {
+    $cmd = Get-Command go -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($cand in @("C:\Program Files\Go\bin\go.exe", "D:\develop\go\bin\go.exe")) {
+        if (Test-Path $cand) { return $cand }
+    }
+    throw "Go not found. Install Go 1.23+ and add it to PATH."
+}
+
+$go = Find-Go
+$goBin = Split-Path $go -Parent
+$env:PATH = "$goBin;$env:PATH"
+
+$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "" }
+if (-not $sdk -or -not (Test-Path $sdk)) {
+    throw "Android SDK not found: set ANDROID_HOME (needs platforms/android-35 and build-tools)."
+}
+if (-not $env:ANDROID_NDK_HOME -or -not (Test-Path $env:ANDROID_NDK_HOME)) {
+    throw "Android NDK not found: set ANDROID_NDK_HOME (NDK r26+)."
+}
+
+Write-Host "==> Check gomobile CLI" -ForegroundColor Cyan
+$goPath = & $go env GOPATH
+$binDir = Join-Path $goPath "bin"
+$gomobile = Join-Path $binDir "gomobile.exe"
+if (-not (Test-Path $gomobile)) {
+    Write-Host "    gomobile not found, installing golang.org/x/mobile/cmd/gomobile@latest ..." -ForegroundColor Yellow
+    & $go install golang.org/x/mobile/cmd/gomobile@latest
+    if ($LASTEXITCODE -ne 0) { throw "go install gomobile failed" }
+    & $go install golang.org/x/mobile/cmd/gobind@latest
+    if ($LASTEXITCODE -ne 0) { throw "go install gobind failed" }
+}
+$env:PATH = "$binDir;$env:PATH"
+
+Write-Host "==> gomobile bind ./mobile -> android\app\libs\nikkeengine.aar" -ForegroundColor Cyan
+$libs = Join-Path $root "android\app\libs"
+New-Item -ItemType Directory -Force -Path $libs | Out-Null
+Push-Location $root
+try {
+    & $gomobile bind -target=android/arm64 -androidapi 26 -trimpath `
+        -javapkg=com.sayuki.nikkehosts `
+        -o "android\app\libs\nikkeengine.aar" ./mobile
+    if ($LASTEXITCODE -ne 0) {
+        throw "gomobile bind failed. If it asks for golang.org/x/mobile in go.mod, run: go get -tool golang.org/x/mobile/cmd/gobind"
+    }
+} finally {
+    Pop-Location
+}
+
+Write-Host "==> gradle assembleDebug" -ForegroundColor Cyan
+$androidDir = Join-Path $root "android"
+$gradle = Get-Command gradle -ErrorAction SilentlyContinue
+Push-Location $androidDir
+try {
+    if ($gradle) {
+        & $gradle.Source assembleDebug
+    } elseif (Test-Path (Join-Path $androidDir "gradlew.bat")) {
+        & (Join-Path $androidDir "gradlew.bat") assembleDebug
+    } else {
+        throw "Gradle not found. Install Gradle 8.9+ or open android/ in Android Studio (it provides a wrapper) and run assembleDebug."
+    }
+    if ($LASTEXITCODE -ne 0) { throw "gradle assembleDebug failed" }
+} finally {
+    Pop-Location
+}
+
+Write-Host "==> Done: android\app\build\outputs\apk\debug\app-debug.apk" -ForegroundColor Green

@@ -1,0 +1,196 @@
+package com.sayuki.nikkehosts
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.AssetManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.sayuki.nikkehosts.mobile.Engine
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 最小 WebView 壳：把 frontend/ 以本地虚拟 https 源加载起来，注入 NikkeNative 桥，
+ * 引擎方法交给 mobile.Engine，移动端本地方法交给 MobileLocalApi（VPN 由 AccelVpnController 驱动）。
+ */
+class MainActivity : Activity(), VpnConsentHandler {
+
+    private lateinit var webView: WebView
+    private lateinit var bridge: EngineBridge
+    private lateinit var dnsLog: DnsLog
+    private var engine: Engine? = null
+    private var pendingConsent: ((Boolean) -> Unit)? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val eng = Engine(filesDir.absolutePath)
+        engine = eng
+
+        // 与 AccelVpnService 里的 DnsProxy 共用同一份拦截日志
+        dnsLog = sharedDnsLog
+        val localApi = MobileLocalApi(
+            context = applicationContext,
+            store = RuleStore(filesDir),
+            dnsLog = dnsLog,
+            vpn = AccelVpnController(this, consentHandler = this),
+            filesDir = filesDir,
+        )
+
+        webView = WebView(this)
+        webView.setBackgroundColor(Color.rgb(250, 250, 250))
+        setContentView(webView)
+
+        bridge = EngineBridge(eng, webView, localApi)
+        eng.setSink(bridge)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true // 主题偏好存在 localStorage
+            allowFileAccess = false
+            allowContentAccess = false
+            builtInZoomControls = false
+            displayZoomControls = false
+        }
+        webView.webViewClient = LocalAssetClient()
+        // 注入对象名必须与 frontend/api.js 里的 window.NikkeNative 一致。
+        webView.addJavascriptInterface(bridge, "NikkeNative")
+        webView.loadUrl("https://$ASSET_HOST/index.html")
+
+        requestNotificationPermissionIfNeeded()
+    }
+
+    override fun onDestroy() {
+        bridge.shutdown()
+        engine?.close()
+        engine = null
+        webView.removeJavascriptInterface("NikkeNative")
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    // ---------- VPN 授权（StartAccel 在工作线程里调用，这里阻塞等待用户在系统弹窗选择） ----------
+
+    override fun requestConsent(consentIntent: Intent, timeoutMs: Long): Boolean {
+        val latch = CountDownLatch(1)
+        val granted = AtomicBoolean(false)
+        runOnUiThread {
+            pendingConsent = { ok ->
+                granted.set(ok)
+                latch.countDown()
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(consentIntent, REQ_VPN_CONSENT)
+            } catch (e: Exception) {
+                pendingConsent = null
+                latch.countDown()
+            }
+        }
+        return try {
+            if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                runOnUiThread { pendingConsent = null }
+                false
+            } else {
+                granted.get()
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_VPN_CONSENT) {
+            val cb = pendingConsent
+            pendingConsent = null
+            cb?.invoke(resultCode == RESULT_OK)
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+        }
+    }
+
+    /**
+     * 本地资源通过虚拟 https 源提供：
+     *   - 避免 file:// 下 ES Modules 被 CORS 拦截；
+     *   - 不依赖网络，也不受明文流量策略影响；
+     *   - APK 内的 assets/frontend/ 由 Gradle syncFrontendAssets 从仓库 frontend/ 同步。
+     */
+    private inner class LocalAssetClient : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val uri = request.url
+            if (uri.host != ASSET_HOST) return null
+            val path = uri.path?.trimStart('/').orEmpty()
+            if (path.isEmpty() || path.contains("..") || path.contains("\\")) return notFound()
+            return try {
+                val stream = assets.open("frontend/$path", AssetManager.ACCESS_STREAMING)
+                WebResourceResponse(mimeOf(path), if (isText(path)) "utf-8" else null, stream)
+            } catch (e: IOException) {
+                notFound()
+            }
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            return request.url.host != ASSET_HOST
+        }
+    }
+
+    private fun notFound(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            404,
+            "Not Found",
+            emptyMap<String, String>(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+    }
+
+    private fun extOf(path: String): String = path.substringAfterLast('.', "").lowercase()
+
+    private fun mimeOf(path: String): String = when (extOf(path)) {
+        "html", "htm" -> "text/html"
+        "js", "mjs" -> "text/javascript"
+        "css" -> "text/css"
+        "json" -> "application/json"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "svg" -> "image/svg+xml"
+        "ico" -> "image/x-icon"
+        "txt" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+    private fun isText(path: String): Boolean {
+        return when (extOf(path)) {
+            "html", "htm", "js", "mjs", "css", "json", "svg", "txt" -> true
+            else -> false
+        }
+    }
+
+    companion object {
+        private const val ASSET_HOST = "appassets.androidplatform.net"
+        private const val REQ_VPN_CONSENT = 1001
+        private const val REQ_POST_NOTIFICATIONS = 1002
+    }
+}

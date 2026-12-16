@@ -31,6 +31,14 @@ jobs:
       - name: Run Go unit tests
         run: go test ./...
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run mobile bridge contract tests
+        run: node --test scripts/mobile-bridge.test.mjs
+
   build:
     needs: test
     runs-on: windows-latest
@@ -60,18 +68,108 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager)"
+          SDK_ROOT="$(cd "$(dirname "$SDKMANAGER")/../../.." && pwd)"
+          NDK_VERSION="26.3.11579264"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sdkmanager --install \
+            "platforms;android-26" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;$NDK_VERSION"
+
+      - name: Install gomobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build Go binding (AAR)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gomobile init
+          mkdir -p android/app/libs
+          gomobile bind -target=android/arm64 -androidapi 26 -trimpath \
+            -javapkg=com.sayuki.nikkehosts \
+            -o android/app/libs/nikkeengine.aar ./mobile
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble Android debug APK
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/android
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+            dist/android/nikke-hosts-studio-android-arm64-debug.apk
+          cd dist/android
+          sha256sum nikke-hosts-studio-android-arm64-debug.apk > SHA256SUMS-android.txt
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nikke-hosts-studio-android
+          path: dist/android/
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    needs: build
+    needs: [build, android]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - name: Download build artifacts
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: nikke-hosts-studio-windows
           path: release
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: nikke-hosts-studio-android
+          path: android-dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -80,4 +178,6 @@ jobs:
             release/nikke-hosts-studio.exe
             release/nikke-hosts-studio.zip
             release/SHA256SUMS.txt
+            android-dist/nikke-hosts-studio-android-arm64-debug.apk
+            android-dist/SHA256SUMS-android.txt
           generate_release_notes: true

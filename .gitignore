@@ -34,6 +34,16 @@ dist/
 release/
 _stage/
 
+# ---- Android 构建产物 ----
+android/.gradle/
+android/build/
+android/app/build/
+android/app/libs/*.aar
+android/local.properties
+
+# ---- IDE 本地配置 ----
+.idea/
+
 # ---- 系统 ----
 /frontend/wailsjs/
 Thumbs.db

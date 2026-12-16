@@ -1,0 +1,6 @@
+{
+  "name": "nikke-hosts-studio-frontend",
+  "private": true,
+  "type": "module",
+  "description": "原生 HTML / CSS / ES Modules 界面（无构建步骤）；type=module 仅用于本地 Node 契约测试。"
+}
