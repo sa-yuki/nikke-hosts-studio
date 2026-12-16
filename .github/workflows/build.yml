@@ -181,3 +181,4 @@ jobs:
             android-dist/nikke-hosts-studio-android-arm64-debug.apk
             android-dist/SHA256SUMS-android.txt
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
