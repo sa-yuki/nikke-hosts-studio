@@ -86,7 +86,7 @@ class AccelVpnService : VpnService() {
         lastError = null
         val usePerApp = perApp && !targetPackage.isNullOrBlank()
 
-        val builder = VpnService.Builder()
+        val builder = Builder()
             .setSession("NIKKE Hosts Studio")
             .setMtu(MTU)
             .addAddress(VPN_ADDRESS, VPN_PREFIX)
