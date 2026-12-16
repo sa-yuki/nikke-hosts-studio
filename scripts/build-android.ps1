@@ -29,6 +29,7 @@ function Find-Go {
 $go = Find-Go
 $goBin = Split-Path $go -Parent
 $env:PATH = "$goBin;$env:PATH"
+$mobileVersion = "v0.0.0-20250520180527-a1d90793fc63"
 
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "" }
 if (-not $sdk -or -not (Test-Path $sdk)) {
@@ -43,10 +44,10 @@ $goPath = & $go env GOPATH
 $binDir = Join-Path $goPath "bin"
 $gomobile = Join-Path $binDir "gomobile.exe"
 if (-not (Test-Path $gomobile)) {
-    Write-Host "    gomobile not found, installing golang.org/x/mobile/cmd/gomobile@latest ..." -ForegroundColor Yellow
-    & $go install golang.org/x/mobile/cmd/gomobile@latest
+    Write-Host "    gomobile not found, installing golang.org/x/mobile/cmd/gomobile@$mobileVersion ..." -ForegroundColor Yellow
+    & $go install golang.org/x/mobile/cmd/gomobile@$mobileVersion
     if ($LASTEXITCODE -ne 0) { throw "go install gomobile failed" }
-    & $go install golang.org/x/mobile/cmd/gobind@latest
+    & $go install golang.org/x/mobile/cmd/gobind@$mobileVersion
     if ($LASTEXITCODE -ne 0) { throw "go install gobind failed" }
 }
 $env:PATH = "$binDir;$env:PATH"

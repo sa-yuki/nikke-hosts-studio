@@ -112,8 +112,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
+          MOBILE_VERSION="v0.0.0-20250520180527-a1d90793fc63"
+          go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
+          go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Build Go binding (AAR)
