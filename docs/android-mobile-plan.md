@@ -30,8 +30,8 @@
 
 ```
 +---------------------------------------------------------------+
-|  WebView（复用 frontend/，新增移动响应式布局）                     |
-|    index.html / app.js / style.css / api.js / demo.js          |
+|  WebView（加载 frontend/mobile.html，独立移动端界面）              |
+|    mobile.html / mobile/*（复用 api.js / core/* / settings 动作） |
 +-----------------------------+---------------------------------+
                               | JS Bridge（call + __nikkeEmit）
 +-----------------------------v---------------------------------+
@@ -62,6 +62,8 @@ android/                 Gradle 工程
   app/src/main/java/.../ MainActivity.kt, EngineBridge.kt, AccelVpnService.kt,
                          DnsProxy.kt, RuleStore.kt, UpstreamDns.kt, TunPacket.kt
   app/src/main/assets/   由构建脚本从 frontend/ 拷入
+frontend/mobile.html     Android 页面入口（独立移动端界面）
+frontend/mobile/         移动端样式、状态、动作与 4 个 Tab 视图 + 底部弹层
 scripts/build-android.ps1
 ```
 
@@ -80,7 +82,7 @@ scripts/build-android.ps1
 | `paths.go` | ⚠️ 小改 | 移动端 `BuildPaths(filesDir, "")` 显式传入沙盒目录；不再使用 `ResolveBase()` 与 `C:\Windows\...\hosts` |
 | `catalog.go`（1324 行） | ⚠️ 验证 + 小改 | `gameInstallDir()`/`niikeLogDir()`/`localChunkHashes()`/`findAssetURL()` 基于 `LOCALAPPDATA`/`USERPROFILE`，Android 上环境变量为空、目录不存在，函数会自然返回空；但需**真机验证无日志时的回退链**（§6 V3）并建议在 android 构建中跳过日志扫描 |
 | `main.go` / `app.go` | ❌ 桌面专用 | 保留给 Windows；移动端走 `mobile/` 包 |
-| `frontend/*` | ⚠️ 复用 + 响应式改造 | `api.js` 已抽象 Bridge、`demo.js` 可无后端演示；布局需按 §4 改 |
+| `frontend/*` | ✅ 复用核心 + 独立移动端界面 | `api.js` 三端桥、`core/*`、`actions/settings.js`、`demo.js` 直接复用；Android 入口改为独立的 `mobile.html` + `mobile/`（见 §4），桌面 `index.html` 不动 |
 
 ### 2.2 第一步改造：引擎平台分层
 
@@ -220,52 +222,50 @@ val tun = builder.establish()
 
 ---
 
-## 4. 前端复用与移动适配
+## 4. 移动端界面（独立一套）
 
 ### 4.1 Bridge 协议
 
-`frontend/api.js` 增加移动分支（保持 `app.js` 的调用方式不变）：
+`frontend/api.js` 保持三端适配（Wails > Android `window.NikkeNative` > 演示模式），移动端协议不变：
 
 ```js
-// window.NikkeMobile 由 Android 通过 addJavascriptInterface 注入
-const mobile = window.NikkeMobile;
+// window.NikkeNative 由 Android 通过 addJavascriptInterface 注入
 // mobile.call(method, argsJSON) -> Promise<string(JSON)>
-// mobile.onEvent 通过 WebView.evaluateJavascript 调用 window.__nikkeEmit(event, dataJSON)
-
-export function onEvent(event, cb) { /* mobile 分支：注册到本地 map，__nikkeEmit 分发 */ }
+// mobile.onEvent 通过 WebView.evaluateJavascript 调用 window.__nikkeMobile(event, dataJSON)
 ```
 
-- 在 `api.js` 中按 `window.NikkeMobile` 是否存在选择 bridge（优先级：mobile > Wails > demo）。
-- 方法分发：`EngineBridge.call(method, json)` 内先查 Kotlin 本地方法（`GetMobileState`/`StartAccel`/`StopAccel`/`ApplyRules`/`RollbackRules`/`GetRuleHistory`/`GetDnsLog`/`OpenVpnSettings`），其余转给 Go `Engine.Call`。
-- 安全：仅通过 `WebViewAssetLoader` 加载 `https://appassets.androidplatform.net/assets/...` 的本地页面（也解决 ES Modules 在 `file://` 下无法加载的问题）；关闭 `setAllowFileAccess`、`setAllowContentAccess`；不加载任何远程内容；`@JavascriptInterface` 只暴露上述方法。
+- 方法分发：`EngineBridge.invoke(method, json)` 内先查 Kotlin 本地方法（`GetMobileState` / `StartAccel` / `StopAccel` / `ApplyRules` / `GetRuleHistory` / `RollbackRules` / `GetDnsLog` / `OpenVpnSettings`），其余转给 Go `Engine.Call`。
+- 主题与系统栏：前端切换浅 / 深主题时调用 `NikkeNative.setSystemBars(dark)`，原生侧同步状态栏 / 导航栏图标深浅与 WebView 底色（Android 15 强制 edge-to-edge，内容会延伸到系统栏下方）。
+- 系统返回键：`MainActivity.onBackPressed` 调 `window.__nikkeBack()`，页面按「关闭弹层 → 退出子页 → 回到加速 Tab」处理，返回 `false` 时原生退出。
+- 安全：仅通过 `LocalAssetClient` 拦截 `https://appassets.androidplatform.net/...` 并映射到 APK 内 `assets/frontend/...` 的本地资源（也解决 ES Modules 在 `file://` 下无法加载的问题）；关闭 `setAllowFileAccess`、`setAllowContentAccess`；不加载任何远程内容；`@JavascriptInterface` 只暴露上述方法。
 
 ### 4.2 页面映射（桌面 → 移动）
 
-| 桌面页面 | 移动端 | 改动 |
+桌面端 `index.html` 的三栏工作台不在手机加载；Android 入口是 `frontend/mobile.html` + `frontend/mobile/`（独立设计系统 `mobile/style.css`，不引入桌面 `style.css`），复用 `core/*`（store / 图标 / 格式化 / 选择器 / 主题）与 `actions/settings.js`。
+
+| 桌面页面 | 移动端 | 说明 |
 | --- | --- | --- |
-| 检测台 | 保留 | 布局改单列；候选明细改手风琴/底部弹层 |
-| 检测设置 | 保留 | 区服/域名勾选改折叠分组；蜂窝下默认「快速检测」 |
-| 推荐清单 | 保留 | 主按钮由「写入 hosts」改为「**启用加速**」；说明文案改为 VPN 生效描述 |
-| 当前 hosts | 「**生效状态**」 | 数据改自 `GetMobileState`：VPN 是否运行、规则表（域名→IP）、最近 DNS 拦截日志、自检 |
-| 备份恢复 | 「**规则历史**」 | 无系统 hosts 备份概念；每次「启用加速」前的规则快照存入 `rule-history/`，可预览/回滚 |
-| 地址体检 | 保留 | 语义改为「在当前网络下复测当前生效规则」 |
-| 高级设置 | 保留 + 增删 | 删「打开数据目录」「UAC」；加「始终开启 VPN 指引」「私人 DNS 说明」「目标应用（per-app / 全机模式）」 |
+| 检测台 | **检测** Tab | 顶部配置条 + 渐变扫描 Hero（雷达 / 进度 / 当前阶段）+ 实时日志预览（可展开全屏日志）；结果按「服务器手风琴」展示，点域名弹出候选明细底部弹层 |
+| 检测设置 | 检测子页（检测 / 设置均可进入） | 写入模式 2×2 选项、检测深度选项卡、按区服分组的域名勾选列表，底部固定「开始检测」 |
+| 推荐清单 | **规则** Tab · 推荐清单 | 按服务器核对并对比生效规则（已生效 / 可更新 / 未生效）；底部固定「应用并启用加速」或「更新生效规则（热加载）」 |
+| 当前 hosts | **规则** Tab · 生效规则 | 数据来自 `GetMobileState.rules`：每个域名 → 解析地址、TTL、生成时间与运行状态 |
+| 备份恢复 | **规则** Tab · 规则历史 | 规则快照列表（`GetRuleHistory`）+ 一键回滚（`RollbackRules`）+ 操作记录（`apply-log.txt`） |
+| 地址体检 | 未提供 | Android 无系统 hosts 记录，语义不适用，避免误导文案 |
+| 高级设置 | **设置** Tab（含 4 个子页） | 检测设置、IPv6 候选、cloud 测速路径、内置 DNS 诊断、系统 VPN 设置、外观主题、数据目录与版本 |
+| —（新增） | **加速** Tab（首页） | 大号电源键一键启停；运行状态 Hero（已接管域名 / 地址 / 启用时间）、解析命中统计、最近 DNS 拦截记录（命中 / 直通）与生效规则预览 |
 
-### 4.3 响应式改造要点
+### 4.3 移动端界面约定
 
-当前 `frontend/style.css`（2432 行）是 1280×840 桌面固定布局，以下为硬编码点，必须逐个覆盖：
-
-- `.shell / .sidebar`：侧栏固定 236px、`.app` `min-width: 1060px`；移动端隐藏侧栏 → 底部 4 Tab（检测 / 设置 / 清单 / 状态），`min-width: auto`。
-- 多列 grid 全部塌成单列：`.results-grid`（2 列）、`.hosts-body`（2 列）、`grid-template-columns: minmax(270px, 288px) minmax(0, 1fr)`（检测台左右栏）、`.depth-grid`、`.flow-steps`、`.dgroup-grid`、`.domain-chips`、`.bp-stats`（4 列 → 2 列）。
-- 固定宽/最小宽：`--page-max-width: 1152px`、`.btn-lg min-width: 148px`、提示条 `width: 128px` 等改弹性布局。
-- 触控：按钮/可点行最小高度 44px；`hover` 态改 `:active`；禁用文本 `user-select` 影响复制的地方保留长按可复制。
-- 安全区与沉浸：`viewport-fit=cover`，底部 Tab 加 `env(safe-area-inset-bottom)`；`index.html` 已有 viewport meta；`<meta name="theme-color">` 随深浅主题切换；edge-to-edge 由原生层设置状态栏图标深浅。
-- 断点：`@media (max-width: 768px)` 为主；`769–1059px` 平板/小窗仅隐藏侧栏改抽屉，保证 `npx serve frontend` 桌面预览不回归。
-- 主题：沿用现有 `data-theme` + CSS 变量，不新增配色体系。
+- 布局：单列触控，页面左右 16px 留白、卡片圆角 18px、可点区域不小于 40px；`viewport-fit=cover`，顶栏 / 底部 Tab 分别用 `env(safe-area-inset-top/bottom)` 避让状态栏与手势条。
+- 底部 4 Tab：加速 / 检测 / 规则 / 设置；推荐清单与生效规则不一致时「规则」Tab 显示提示点。
+- 弹层：统一底部弹层组件（启用加速确认、更新规则、回滚、候选明细、解析日志、检测日志、操作记录），遮罩点击 / 关闭按钮 / 系统返回键关闭。
+- 主题：沿用 `data-theme` + `core/theme.js`，浅 / 深两套语义令牌（蓝 → 紫品牌渐变 + 绿 / 琥珀 / 红状态色），`meta[name=theme-color]` 与原生系统栏联动。
+- 数据刷新：进入首页 / 规则页、手动刷新、加速操作后都会重新拉取 `GetMobileState`；加速运行中且前台停留首页 / 规则页时每 4 秒轻量轮询一次（内容不变不重绘）。
+- 检测中高频事件（日志 / 进度）只做就地 DOM 更新，不触发整页重绘；结果页在扫描完成后自动切换展示。
 
 ### 4.4 Demo 模式
 
-扩展 `frontend/demo.js`：`?platform=android` 或 `?mobile=1` 时模拟 `window.NikkeMobile`（含假 VPN 状态、规则历史、拦截日志），浏览器即可迭代移动布局，不依赖真机。
+`frontend/demo.js` 为移动端本地方法提供了模拟实现（`GetMobileState` / `StartAccel` / `StopAccel` / `ApplyRules` / `GetRuleHistory` / `RollbackRules` / `GetDnsLog` / `OpenVpnSettings`），浏览器直接打开 `frontend/mobile.html` 即可离线预览：`?vpn=1` 初始运行中、`?page=rules&rtab=history` 直达规则历史、`?autoscan=1` 自动检测、`?sheet=accel` 打开弹层、`?theme=dark` 深色主题。界面渲染冒烟测试见 `scripts/mobile-ui.test.mjs`。
 
 ---
 
@@ -331,6 +331,7 @@ export function onEvent(event, cb) { /* mobile 分支：注册到本地 map，__
 ## 8. 测试与验收
 
 - **Go 侧**：`go build ./...`、`go test ./...`、`go vet ./...` 保持绿（Windows 行为零回归）；新增 `hosts_apply_other.go` 的编译期验证（gomobile 构建即覆盖）。
+- **前端测试**：`node --test scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs` —— 桥契约 + 移动端视图在待机 / 扫描中 / 结果 / 弹层等状态下的渲染冒烟 + 演示 API 契约。
 - **Kotlin 单测**：`DnsProxy`/`TunPacket` 的报文解析与应答构造（A/AAAA/NODATA/未命中转发/截断位处理），用固定抓包字节做 fixtures。
 - **手工验收用例**：
   1. 冷启 → 检测 → 启用加速 → 状态页出现命中日志 → 开游戏正常登录。

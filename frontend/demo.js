@@ -263,6 +263,159 @@ const demo = {
   ].map(([domain, ip]) => ({ domain, ip, builtin: true })),
 };
 
+/* ---------- 移动端（Android）演示数据 ----------
+ * 与 Kotlin 侧 MobileLocalApi 的方法和返回结构保持一致，供 mobile.html 在浏览器里直接预览：
+ * 默认未开启加速；URL 加 ?vpn=1 可预览「运行中」状态。
+ */
+const MOBILE_BASE = '/data/user/0/com.sayuki.nikkehosts/files';
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function stampOf(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+function clockOf(offsetSec) {
+  const d = new Date(Date.now() - offsetSec * 1000);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+function stampId(d) {
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, '0')}`;
+}
+
+function rulesFromEntries(entries) {
+  const grouped = new Map();
+  for (const e of entries || []) {
+    if (!e || !e.domain || !e.ip) continue;
+    if (!grouped.has(e.domain)) grouped.set(e.domain, []);
+    const ips = grouped.get(e.domain);
+    if (!ips.includes(e.ip)) ips.push(e.ip);
+  }
+  return [...grouped.entries()].map(([domain, ips]) => ({ domain, ips, ttl: 60 }));
+}
+
+function buildDnsLog(entries) {
+  const byDomain = new Map();
+  for (const e of entries || []) {
+    if (!byDomain.has(e.domain)) byDomain.set(e.domain, []);
+    byDomain.get(e.domain).push(e.ip);
+  }
+  const ipOf = (d, i = 0) => (byDomain.get(d) || [])[i] || '43.174.12.42';
+  const rows = [
+    ['cloud.nikke-kr.com', 'A', true, [ipOf('cloud.nikke-kr.com')], '规则', ''],
+    ['cloud.nikke-kr.com', 'AAAA', true, [], '规则', '无 AAAA 记录，返回空应答'],
+    ['cloud.nikke-kr.com', 'HTTPS', true, [], '规则', '返回 NODATA，防止 ipv4hint 绕过'],
+    ['nikke-jp.com', 'A', true, [ipOf('nikke-jp.com')], '规则', ''],
+    ['nikke-kr.com', 'A', true, [ipOf('nikke-kr.com')], '规则', ''],
+    ['nikke-en.com', 'A', true, [ipOf('nikke-en.com')], '规则', ''],
+    ['jp-lobby.nikke-kr.com', 'A', true, [ipOf('jp-lobby.nikke-kr.com')], '规则', ''],
+    ['jp-match.nikke-kr.com', 'A', true, [ipOf('jp-match.nikke-kr.com')], '规则', ''],
+    ['global-lobby.nikke-kr.com', 'A', true, [ipOf('global-lobby.nikke-kr.com')], '规则', ''],
+    ['www.google.com', 'A', false, ['142.250.72.4'], '上游 DNS', '未命中规则，转发上游'],
+    ['connectivitycheck.gstatic.com', 'A', false, ['142.250.72.99'], '上游 DNS', '未命中规则，转发上游'],
+    ['kr-lobby.nikke-kr.com', 'A', true, [ipOf('kr-lobby.nikke-kr.com')], '规则', ''],
+    ['sea-lobby.nikke-kr.com', 'A', true, [ipOf('sea-lobby.nikke-kr.com')], '规则', ''],
+    ['hmt-lobby.nikke-kr.com', 'A', true, [ipOf('hmt-lobby.nikke-kr.com')], '规则', ''],
+  ];
+  const n = rows.length;
+  return rows.map((r, i) => ({
+    at: clockOf((n - i) * 7 + (i % 3) * 2),
+    domain: r[0], qtype: r[1], hit: r[2], ips: r[3], source: r[4], note: r[5],
+  }));
+}
+
+const demoMobile = {
+  running: new URLSearchParams(location.search).get('vpn') === '1',
+  available: true,
+  targetPackage: 'com.proximabeta.nikke',
+  perApp: true,
+  startedAt: null,
+  rules: null,
+  history: [],
+  historyRules: new Map(),
+  log: [],
+  dnsLog: [],
+};
+
+(function seedDemoMobile() {
+  const entries = buildEntries(demo.mode);
+  const now = new Date();
+  const older = [
+    { id: '20261215-221015-118', when: new Date(now.getTime() - 20 * 3600 * 1000), mode: 'auto' },
+    { id: '20261214-193301-774', when: new Date(now.getTime() - 46 * 3600 * 1000), mode: 'ipv4' },
+  ];
+  for (const it of older) {
+    const rules = rulesFromEntries(entries.slice(0, Math.max(6, entries.length - 4)));
+    const meta = {
+      id: it.id, savedAt: stampOf(it.when), generatedAt: stampOf(it.when), mode: it.mode,
+      ruleCount: rules.length, ipCount: rules.reduce((a, r) => a + r.ips.length, 0), size: 640 + rules.length * 37,
+    };
+    demoMobile.history.push(meta);
+    demoMobile.historyRules.set(meta.id, { rules, mode: it.mode, generatedAt: meta.generatedAt });
+  }
+  demoMobile.log = [
+    `=== ${stampOf(new Date(now.getTime() - 46 * 3600 * 1000))} ===`,
+    '启用加速：12 个域名 / 12 条地址（模式 ipv4）（快照 20261214-193301-774）',
+    '目标应用：com.proximabeta.nikke；状态：运行中',
+    `=== ${stampOf(new Date(now.getTime() - 20 * 3600 * 1000))} ===`,
+    '规则已更新：14 个域名 / 15 条地址（模式 auto）（快照 20261215-221015-118）',
+    '已热加载到运行中的加速服务',
+    '已停止加速',
+  ];
+  if (demoMobile.running) {
+    const set = { mode: demo.mode, generatedAt: stampOf(now), rules: rulesFromEntries(entries) };
+    demoMobile.rules = set;
+    demoMobile.startedAt = stampOf(now);
+    const id = stampId(now);
+    const meta = {
+      id, savedAt: stampOf(now), generatedAt: set.generatedAt, mode: set.mode,
+      ruleCount: set.rules.length, ipCount: set.rules.reduce((a, r) => a + r.ips.length, 0), size: 780 + set.rules.length * 41,
+    };
+    demoMobile.history.unshift(meta);
+    demoMobile.historyRules.set(id, { rules: set.rules, mode: set.mode, generatedAt: set.generatedAt });
+    demoMobile.dnsLog = buildDnsLog(entries);
+    demoMobile.log.push(`=== ${stampOf(now)} ===`, `启用加速：${set.rules.length} 个域名 / ${meta.ipCount} 条地址（模式 ${set.mode}）（快照 ${id}）`, '目标应用：com.proximabeta.nikke；状态：运行中');
+  }
+})();
+
+function mobileStateJson() {
+  const set = demoMobile.rules;
+  const ipCount = set ? set.rules.reduce((a, r) => a + r.ips.length, 0) : 0;
+  return {
+    vpn: {
+      running: demoMobile.running,
+      available: demoMobile.available,
+      targetPackage: demoMobile.targetPackage,
+      perApp: demoMobile.perApp,
+      startedAt: demoMobile.startedAt,
+      message: demoMobile.message || '',
+    },
+    rules: set
+      ? { present: true, mode: set.mode, generatedAt: set.generatedAt, ruleCount: set.rules.length, ipCount, rules: set.rules }
+      : { present: false, mode: '', generatedAt: '', ruleCount: 0, ipCount: 0, rules: [] },
+    historyCount: demoMobile.history.length,
+    dnsLog: demoMobile.dnsLog.slice(-20),
+    applyLogTail: demoMobile.log.slice(-40),
+    paths: { base: MOBILE_BASE },
+  };
+}
+
+function saveMobileRules(entries, mode) {
+  const set = { mode: mode || demo.mode, generatedAt: stampOf(new Date()), rules: rulesFromEntries(entries) };
+  const d = new Date();
+  const id = stampId(d);
+  const ipCount = set.rules.reduce((a, r) => a + r.ips.length, 0);
+  demoMobile.rules = set;
+  demoMobile.history.unshift({
+    id, savedAt: set.generatedAt, generatedAt: set.generatedAt, mode: set.mode,
+    ruleCount: set.rules.length, ipCount, size: 780 + set.rules.length * 41,
+  });
+  demoMobile.historyRules.set(id, { rules: set.rules, mode: set.mode, generatedAt: set.generatedAt });
+  while (demoMobile.history.length > 10) {
+    const dropped = demoMobile.history.pop();
+    demoMobile.historyRules.delete(dropped.id);
+  }
+  return { set, id, ipCount };
+}
+
 function emit(event, data) {
   const set = demo.listeners.get(event);
   if (set) for (const cb of [...set]) { try { cb(data); } catch (e) { console.error(e); } }
@@ -651,6 +804,53 @@ export function createDemoApi() {
     },
     testIPv6Egress: async () => { await sleep(450); return demo.ipv6Available; },
     openDataDir: async () => {},
+    // ---- 移动端本地方法（对应 Kotlin MobileLocalApi） ----
+    getMobileState: async () => mobileStateJson(),
+    startAccel: async (entries, mode) => {
+      await sleep(420);
+      const { set, id, ipCount } = saveMobileRules(entries, mode);
+      demoMobile.running = true;
+      demoMobile.startedAt = set.generatedAt;
+      demoMobile.message = '';
+      demoMobile.dnsLog = buildDnsLog(entries);
+      demoMobile.log.push(
+        `=== ${set.generatedAt} ===`,
+        `启用加速：${set.rules.length} 个域名 / ${ipCount} 条地址（模式 ${set.mode}）（快照 ${id}）`,
+        `目标应用：${demoMobile.targetPackage}；状态：运行中`,
+      );
+      return { ok: true, started: true, snapshotId: id, message: '加速已启用', state: mobileStateJson() };
+    },
+    stopAccel: async () => {
+      await sleep(220);
+      const wasRunning = demoMobile.running;
+      demoMobile.running = false;
+      demoMobile.startedAt = null;
+      if (wasRunning) demoMobile.log.push(`=== ${stampOf(new Date())} ===`, '已停止加速');
+      return { ok: true, message: wasRunning ? '已停止加速' : '加速未运行', state: mobileStateJson() };
+    },
+    applyRules: async (entries, mode) => {
+      await sleep(320);
+      const { set, id, ipCount } = saveMobileRules(entries, mode);
+      const reload = demoMobile.running ? '已热加载到运行中的加速服务' : '加速未运行，启用后生效';
+      demoMobile.log.push(
+        `=== ${set.generatedAt} ===`,
+        `规则已更新：${set.rules.length} 个域名 / ${ipCount} 条地址（模式 ${set.mode}）（快照 ${id}）`,
+        reload,
+      );
+      return { ok: true, snapshotId: id, message: `已更新 ${set.rules.length} 个域名的规则`, reload, state: mobileStateJson() };
+    },
+    getRuleHistory: async () => ({ history: demoMobile.history, max: 10 }),
+    rollbackRules: async (id) => {
+      await sleep(260);
+      const snap = demoMobile.historyRules.get(id);
+      if (!snap) throw new Error('规则快照不存在，请刷新');
+      demoMobile.rules = { mode: snap.mode, generatedAt: snap.generatedAt, rules: snap.rules };
+      const reload = demoMobile.running ? '已热加载到运行中的加速服务' : '加速未运行，启用后生效';
+      demoMobile.log.push(`=== ${stampOf(new Date())} ===`, `规则已回滚到快照 ${id}（${snap.rules.length} 个域名，模式 ${snap.mode}）`, reload);
+      return { ok: true, snapshotId: id, message: `已回滚到 ${id}`, reload, state: mobileStateJson() };
+    },
+    getDnsLog: async () => ({ entries: demoMobile.dnsLog }),
+    openVpnSettings: async () => ({ ok: true }),
     on: (event, cb) => {
       if (!demo.listeners.has(event)) demo.listeners.set(event, new Set());
       demo.listeners.get(event).add(cb);

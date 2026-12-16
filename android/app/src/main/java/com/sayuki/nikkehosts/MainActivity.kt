@@ -9,6 +9,8 @@ import android.content.res.AssetManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowInsetsController
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -23,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 最小 WebView 壳：把 frontend/ 以本地虚拟 https 源加载起来，注入 NikkeNative 桥，
  * 引擎方法交给 mobile.Engine，移动端本地方法交给 MobileLocalApi（VPN 由 AccelVpnController 驱动）。
+ *
+ * 页面入口是 frontend/mobile.html（Android 专用移动端界面），桌面端 index.html 不在手机上加载。
  */
 class MainActivity : Activity(), VpnConsentHandler {
 
@@ -50,10 +54,10 @@ class MainActivity : Activity(), VpnConsentHandler {
         )
 
         webView = WebView(this)
-        webView.setBackgroundColor(Color.rgb(250, 250, 250))
+        webView.setBackgroundColor(Color.rgb(243, 245, 249))
         setContentView(webView)
 
-        bridge = EngineBridge(eng, webView, localApi)
+        bridge = EngineBridge(eng, webView, localApi) { dark -> applySystemBars(dark) }
         eng.setSink(bridge)
 
         webView.settings.apply {
@@ -67,9 +71,41 @@ class MainActivity : Activity(), VpnConsentHandler {
         webView.webViewClient = LocalAssetClient()
         // 注入对象名必须与 frontend/api.js 里的 window.NikkeNative 一致。
         webView.addJavascriptInterface(bridge, "NikkeNative")
-        webView.loadUrl("https://$ASSET_HOST/index.html")
+        webView.loadUrl("https://$ASSET_HOST/mobile.html")
 
         requestNotificationPermissionIfNeeded()
+    }
+
+    /**
+     * 主题同步：状态栏 / 导航栏图标深浅跟随页面主题（Android 15 强制 edge-to-edge，
+     * 页面内容会延伸到系统栏下方，深色主题下需要把图标改成浅色），同时同步 WebView 底色避免闪白。
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBars(dark: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+        } else {
+            window.decorView.systemUiVisibility = if (dark) 0 else (
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                )
+        }
+        webView.setBackgroundColor(if (dark) Color.rgb(9, 11, 17) else Color.rgb(243, 245, 249))
+    }
+
+    /**
+     * 系统返回键：先交给页面处理（关闭弹层 → 退出子页 → 回到「加速」Tab），
+     * 页面返回 false 时才退出 Activity。
+     */
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val js = "(function(){try{return window.__nikkeBack?!!window.__nikkeBack():false}catch(e){return false}})()"
+        webView.evaluateJavascript(js) { result ->
+            if (result != "true") {
+                finish()
+            }
+        }
     }
 
     override fun onDestroy() {

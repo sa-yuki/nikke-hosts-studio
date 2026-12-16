@@ -36,8 +36,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run mobile bridge contract tests
-        run: node --test scripts/mobile-bridge.test.mjs
+      - name: Run mobile bridge contract & UI render tests
+        run: node --test scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs
 
   build:
     needs: test

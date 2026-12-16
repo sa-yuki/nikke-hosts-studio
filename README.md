@@ -22,6 +22,8 @@ Windows 上的《胜利女神：NIKKE》国际服 hosts 加速工作台：自动
 
 界面使用原生 HTML / CSS / ES Modules，无前端构建步骤；提供深色 / 浅色两套主题，默认跟随 Windows 系统偏好，也可在顶栏手动切换。
 
+> 以上为 Windows 桌面端（`frontend/index.html`）的页面。Android 版使用独立的一套移动端界面（`frontend/mobile.html`），详见 [Android 移动端](#android-移动端)。
+
 ## 界面预览
 
 以下截图来自浏览器演示模式（模拟数据），展示各页面的真实布局。
@@ -69,6 +71,29 @@ Windows 上的《胜利女神：NIKKE》国际服 hosts 加速工作台：自动
 > 恢复会替换整个 hosts 文件。如果之后还改过其它域名，请先保存这些改动。删除程序不会撤销系统改动，请先恢复再卸载。
 
 换网络或遇到 CDN 调整后建议重新检测。固定 IP 只影响本机对相应域名的解析，单个节点测速也不代表整个更新过程。
+
+## Android 移动端
+
+Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/mobile/`），不再把桌面端的三栏工作台压进手机屏幕：底部 4 个 Tab、单列触控布局、底部弹层，适配 Android 15 的 edge-to-edge 与安全区。检测引擎与桌面端完全共用，生效方式由写入 hosts 改为**本地 VPN 的 DNS 覆盖**——只接管目标游戏的 NIKKE 域名解析，不中转其它流量。
+
+| 加速 | 检测 | 规则 |
+| --- | --- | --- |
+| ![移动端加速](docs/screenshots/mobile-home.png) | ![移动端检测](docs/screenshots/mobile-scan.png) | ![移动端规则](docs/screenshots/mobile-rules.png) |
+
+| 检测结果 | 规则历史 | 设置 |
+| --- | --- | --- |
+| ![移动端检测结果](docs/screenshots/mobile-scan-result.png) | ![移动端规则历史](docs/screenshots/mobile-rules-history.png) | ![移动端设置](docs/screenshots/mobile-settings.png) |
+
+| 启用加速确认 | 深色主题 |
+| --- | --- |
+| ![移动端启用加速弹层](docs/screenshots/mobile-sheet-accel.png) | ![移动端深色主题](docs/screenshots/mobile-home-dark.png) |
+
+- **加速**：大号电源键一键启停；运行中显示已接管域名数、解析地址数、启用时间；下方是解析命中统计、最近 DNS 拦截记录（命中 / 直通）与生效规则预览。
+- **检测**：顶部配置条直达检测设置；渐变扫描 Hero 显示雷达进度、当前阶段与实时日志预览（可展开完整日志）；完成后按服务器手风琴展示推荐节点，点域名弹出候选明细（延迟 / 证书 / 测速）。
+- **规则**：分段切换「推荐清单 / 生效规则 / 规则历史」。推荐清单按服务器核对并对比生效规则，底部固定主按钮「应用并启用加速」或「更新生效规则（热加载）」；历史快照可一键回滚，并保留操作记录。
+- **设置**：检测设置（写入模式 / 检测深度 / 按区服勾选域名）、IPv6 候选、cloud 测速路径、内置 DNS 诊断、系统 VPN 设置、浅色 / 深色主题与数据目录。
+
+浏览器里也可以直接预览移动端界面：用静态服务器打开 `frontend/mobile.html` 即进入演示模式（URL 加 `vpn=1` 预览加速运行中状态，`page=rules&rtab=history` 直达规则历史，`autoscan=1` 自动跑一次检测，`sheet=accel` 直接打开确认弹层）。界面渲染冒烟测试：`node --test scripts/mobile-ui.test.mjs`。
 
 ## 本地数据文件
 
@@ -121,7 +146,7 @@ $env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
 
 界面预览：用任意静态服务器打开 `frontend/`（例如 `npx serve frontend`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面。
 
-移动端链路：前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`，原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件。契约测试无需 Android 环境：`node --test scripts/mobile-bridge.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
+移动端链路：Android 端加载 `frontend/mobile.html`，前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`（或 Kotlin 本地方法 `GetMobileState / StartAccel / StopAccel / ApplyRules / GetRuleHistory / RollbackRules / GetDnsLog / OpenVpnSettings`），原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件；`window.__nikkeBack` 处理系统返回键，`NikkeNative.setSystemBars` 同步状态栏图标深浅。契约与界面测试无需 Android 环境：`node --test scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
 
 GitHub Actions 在 `main` 推送、PR 与 tag 上同时产出 Windows 与 Android 包：Android 作业先用 gomobile 生成 `nikkeengine.aar`，再打 `arm64-v8a` Debug APK（`app-debug.apk`），产物见 Actions Artifacts；打 tag 时 APK 与校验和会附到 Release。
 
@@ -141,15 +166,16 @@ internal/engine/         纯 Go 检测引擎
   catalog_windows.go / catalog_other.go  游戏日志扫描（Windows）/ 空实现（Android 等走云端清单回退）
   defaults.go / extras.go    地址体检、状态汇总、IPv6 候选、测速路径
 mobile/                   Android gomobile 封装（JSON 调用 + 事件回调，不含 Windows 逻辑）
-android/                  Android 最小 WebView 壳（MainActivity + EngineBridge，加载 frontend/ 并接 mobile/）
+android/                  Android 最小 WebView 壳（MainActivity + EngineBridge，加载 frontend/mobile.html 并接 mobile/）
 frontend/                原生 HTML / CSS / ES Modules 界面（内嵌进 exe）
-  app.js                 入口：store、渲染调度、启动流程与 demo 查询参数
+  index.html / app.js    桌面端入口：store、渲染调度、启动流程与 demo 查询参数
   core/                  常量 / 图标 / DOM 辅助 / 选择器 / store / 初始 state / 主题 / 外壳 / 通用组件
   views/                 7 个页面视图（scan / config / recommend / hosts / backups / defaults / settings）
   actions/               异步动作（workflow / settings）、弹窗（modal / preview）、事件委托（events）
+  mobile.html / mobile/  Android 专用移动端界面：4 Tab（加速 / 检测 / 规则 / 设置）、底部弹层、独立设计系统
   api.js                 三端桥适配（Wails / Android NikkeNative / 演示模式），无 DOM 依赖
 assets/                  应用图标
-scripts/                 预提交钩子与安装脚本
+scripts/                 预提交钩子与安装脚本、桥契约测试与移动端界面渲染测试
 ```
 
 ## 设计来源与致谢
