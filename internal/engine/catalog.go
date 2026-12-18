@@ -418,33 +418,10 @@ func pathGameVersion(p string) string {
 }
 
 // ---------- 日志扫描 ----------
-
-func niikeLogDir() string {
-	return filepath.Join(os.Getenv("USERPROFILE"), "AppData", "LocalLow", "com.proximabeta", "NIKKE")
-}
-
-func collectLogFiles(extraDirs []string) []string {
-	files := []string{}
-	logdir := niikeLogDir()
-	for _, name := range []string{"Player.log", "Player-prev.log"} {
-		p := filepath.Join(logdir, name)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			files = append(files, p)
-		}
-	}
-	for _, d := range extraDirs {
-		_ = filepath.WalkDir(d, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".log") {
-				files = append(files, path)
-			}
-			return nil
-		})
-	}
-	return files
-}
+//
+// niikeLogDir / collectLogFiles 由平台文件提供：
+//   - Windows：读取 %USERPROFILE%\AppData\LocalLow\com.proximabeta\NIKKE 与安装目录日志；
+//   - 其他平台（Android 等）：返回空，测速样本走 fetchLatestCloudPath / DefaultCloudPaths 回退。
 
 // scanLogsForAll 在游戏日志里找匹配，优先最近出现的路径，并去重。
 func scanLogsForAll(re *regexp.Regexp, extraDirs []string) []string {
@@ -477,53 +454,6 @@ func scanLogsForAll(re *regexp.Regexp, extraDirs []string) []string {
 		}
 	}
 	return out
-}
-
-// gameInstallDir 从启动器配置里读出游戏安装目录（用于扫它的日志）。
-func gameInstallDir() string {
-	cfg := filepath.Join(os.Getenv("LOCALAPPDATA"), "nikke_Miniloader", "Local.xml")
-	raw, err := os.ReadFile(cfg)
-	if err != nil {
-		return ""
-	}
-	m := selectPathRe.FindStringSubmatch(string(raw))
-	if m == nil {
-		return ""
-	}
-	dir := strings.TrimSpace(m[1])
-	if st, err := os.Stat(dir); err == nil && st.IsDir() {
-		return dir
-	}
-	return ""
-}
-
-// findAssetURL 从日志里找当前正在使用的最大资源文件，返回 (size, host, path, ok)。
-func findAssetURL() (int64, string, string, bool) {
-	logdir := niikeLogDir()
-	var bestSize int64
-	var bestHost, bestPath string
-	found := false
-	for _, name := range []string{"Player.log", "Player-prev.log"} {
-		raw, err := os.ReadFile(filepath.Join(logdir, name))
-		if err != nil {
-			continue
-		}
-		for _, m := range assetJSONRe.FindAllStringSubmatch(string(raw), -1) {
-			size, err := strconv.ParseInt(m[1], 10, 64)
-			if err != nil {
-				continue
-			}
-			mm := assetURLRe.FindStringSubmatch(m[2])
-			if mm == nil {
-				continue
-			}
-			if !found || size > bestSize {
-				found = true
-				bestSize, bestHost, bestPath = size, mm[1], mm[2]
-			}
-		}
-	}
-	return bestSize, bestHost, bestPath, found
 }
 
 // ---------- 清单校验 ----------
@@ -947,40 +877,6 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
-}
-
-// localChunkHashes 读取本地补包临时文件，按修改时间倒序返回分片哈希。
-func localChunkHashes() ([]string, bool) {
-	install := gameInstallDir()
-	if install == "" {
-		return nil, false
-	}
-	ranges := filepath.Join(install, "Unity", "com_proximabeta_NIKKE", "com.shiftup.patch", "core", "chunk", "ranges")
-	entries, err := os.ReadDir(ranges)
-	if err != nil {
-		return nil, false
-	}
-	mtimes := map[string]int64{}
-	for _, ent := range entries {
-		m := chunkTmpRe.FindStringSubmatch(strings.ToLower(ent.Name()))
-		if m == nil {
-			continue
-		}
-		info, err := ent.Info()
-		if err != nil {
-			continue
-		}
-		ts := info.ModTime().UnixNano()
-		if ts > mtimes[m[1]] {
-			mtimes[m[1]] = ts
-		}
-	}
-	out := make([]string, 0, len(mtimes))
-	for h := range mtimes {
-		out = append(out, h)
-	}
-	sort.Slice(out, func(i, j int) bool { return mtimes[out[i]] > mtimes[out[j]] })
-	return out, true
 }
 
 // findCurrentChunkPath 优先验证日志完整地址，可读取 ranges 时交叉核对哈希。

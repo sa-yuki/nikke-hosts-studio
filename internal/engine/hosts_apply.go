@@ -7,15 +7,10 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // ---------- 备份与推荐清单 ----------
@@ -207,43 +202,11 @@ func (e *Engine) recommendedText() string {
 	return strings.TrimPrefix(string(raw), "\uFEFF")
 }
 
-// ---------- ShellExecuteW 提权 ----------
-
-var (
-	shell32           = syscall.NewLazyDLL("shell32.dll")
-	procShellExecuteW = shell32.NewProc("ShellExecuteW")
-)
-
-// shellExecuteRunAs 以管理员身份启动 exe，返回 ShellExecuteW 的返回值。
-func shellExecuteRunAs(exe, params string) uintptr {
-	verb, _ := syscall.UTF16PtrFromString("runas")
-	file, _ := syscall.UTF16PtrFromString(exe)
-	p, _ := syscall.UTF16PtrFromString(params)
-	r, _, _ := procShellExecuteW.Call(0,
-		uintptr(unsafe.Pointer(verb)),
-		uintptr(unsafe.Pointer(file)),
-		uintptr(unsafe.Pointer(p)),
-		0, 1)
-	return r
-}
-
-// IsAdmin 当前进程是否已具备管理员权限。
-func IsAdmin() bool {
-	return windows.GetCurrentProcessToken().IsElevated()
-}
-
-// runElevated 以管理员身份重新启动本程序执行参数。
-func (e *Engine) runElevated(args []string) (uintptr, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return 0, err
-	}
-	quoted := make([]string, len(args))
-	for i, a := range args {
-		quoted[i] = syscall.EscapeArg(a)
-	}
-	return shellExecuteRunAs(exe, strings.Join(quoted, " ")), nil
-}
+// ---------- 平台相关实现（见 hosts_apply_windows.go / hosts_apply_other.go） ----------
+//
+// IsAdmin、runElevated、flushDNS 由平台文件提供：
+//   - Windows：UAC 提权（ShellExecuteW runas）与 ipconfig /flushdns；
+//   - 其他平台：不支持写入系统 hosts，调用写入流程会返回明确错误。
 
 // ---------- 提权子进程入口（--apply / --restore） ----------
 
@@ -287,12 +250,6 @@ func (e *Engine) appendApplyLog(msgs []string) {
 	}
 	defer f.Close()
 	_, _ = fmt.Fprintf(f, "\n=== %s ===\n%s\n", time.Now().Format("2006-01-02 15:04:05"), strings.Join(msgs, "\n"))
-}
-
-func flushDNS() {
-	cmd := exec.Command("ipconfig", "/flushdns")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	_ = cmd.Run()
 }
 
 func (e *Engine) flushDNS() {

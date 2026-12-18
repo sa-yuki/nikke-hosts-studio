@@ -1,0 +1,458 @@
+package com.sayuki.nikkehosts
+
+import android.util.Log
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * 本地 DNS 代理（读写 VpnService 的 TUN）：
+ *
+ *   - 读取 IPv4/UDP 发往虚拟 DNS（AccelVpnService.DNS_ADDRESS:53）的 DNS 查询；
+ *   - 规则命中的域名：A / AAAA 返回推荐 IP（缺失地址族或其它类型返回 NODATA），
+ *     避免 HTTPS / SVCB 记录里的 ipv4hint / ipv6hint 泄漏真实地址绕过规则；
+ *   - 未命中的域名：原样转发底层网络的 DNS，响应原样回写；
+ *   - 每次查询写入 DnsLog，供 GetDnsLog / GetMobileState 展示。
+ *
+ * 目前只处理 IPv4/UDP：VPN 只路由虚拟 IPv4 DNS 的 /32，IPv6 与 TCP DNS 不会进入 TUN。
+ */
+class DnsProxy(
+    private val input: FileInputStream,
+    private val output: FileOutputStream,
+    private val store: RuleStore,
+    private val dnsLog: DnsLog,
+    private val upstreamProvider: () -> List<String>,
+    private val protectSocket: (DatagramSocket) -> Boolean,
+) {
+    private data class Rule(val ips: List<String>, val ttl: Int)
+
+    private data class DnsRequest(
+        val query: ByteArray,
+        val srcIp: ByteArray, // 发起方（游戏）地址
+        val srcPort: Int,
+        val dstIp: ByteArray, // 虚拟 DNS 地址
+        val dstPort: Int,
+    )
+
+    private class Question(val name: String, val qtype: Int, val end: Int)
+
+    @Volatile
+    private var rules: Map<String, Rule> = emptyMap()
+
+    @Volatile
+    private var running = true
+
+    private val workers: ExecutorService = Executors.newFixedThreadPool(WORKERS)
+    private val writeLock = Any()
+    private val dnsDst: ByteArray = AccelVpnService.DNS_ADDRESS.split('.').map { it.toInt().toByte() }.toByteArray()
+
+    fun start() {
+        reloadRules()
+        Thread({ readLoop() }, "DnsProxy").start()
+    }
+
+    /** 重新加载 vpn-rules.json（规则热更新，不断开 TUN）。 */
+    fun reloadRules() {
+        val set = store.load()
+        if (set == null) {
+            rules = emptyMap()
+            return
+        }
+        val map = HashMap<String, Rule>(set.rules.size)
+        for (r in set.rules) map[r.domain] = Rule(r.ips, r.ttl)
+        rules = map
+    }
+
+    /** 停止代理；TUN 的 ParcelFileDescriptor 由 AccelVpnService 负责关闭以解除阻塞读。 */
+    fun stop() {
+        running = false
+        workers.shutdownNow()
+    }
+
+    // ---------- TUN 读循环 ----------
+
+    private fun readLoop() {
+        val buf = ByteArray(MAX_PACKET)
+        while (running) {
+            val n = try {
+                input.read(buf)
+            } catch (e: IOException) {
+                if (running) Log.w(TAG, "tun 读取结束: ${e.message}")
+                break
+            }
+            if (n <= 0) continue
+            val req = parseRequest(buf, n) ?: continue
+            try {
+                workers.execute { handleQuery(req) }
+            } catch (e: RejectedExecutionException) {
+                break
+            }
+        }
+    }
+
+    // ---------- 查询处理 ----------
+
+    private fun handleQuery(req: DnsRequest) {
+        val query = req.query
+        if (query.size < 12) return
+        val q = parseQuestion(query)
+        val currentRules = rules
+        val rule = if (q != null) currentRules[q.name] else null
+
+        val response: ByteArray
+        if (q != null && rule != null) {
+            val answers = ArrayList<ByteArray>()
+            val answeredIps = ArrayList<String>()
+            when (q.qtype) {
+                TYPE_A -> {
+                    for (ip in rule.ips) {
+                        val b = ipv4Bytes(ip) ?: continue
+                        answers.add(answerRecord(TYPE_A, rule.ttl, b))
+                        answeredIps.add(ip)
+                    }
+                }
+                TYPE_AAAA -> {
+                    for (ip in rule.ips) {
+                        val b = ipv6Bytes(ip) ?: continue
+                        answers.add(answerRecord(TYPE_AAAA, rule.ttl, b))
+                        answeredIps.add(ip)
+                    }
+                }
+                else -> {
+                    // HTTPS / SVCB / ANY 等：命中域名返回 NODATA，不把真实地址提示透给客户端
+                }
+            }
+            response = buildResponse(query, q.end, RCODE_NOERROR, answers)
+            dnsLog.add(
+                domain = q.name,
+                qtype = qtypeName(q.qtype),
+                hit = true,
+                ips = answeredIps,
+                source = "rule",
+                note = if (answeredIps.isEmpty() && (q.qtype == TYPE_A || q.qtype == TYPE_AAAA)) "NODATA" else "",
+            )
+        } else {
+            val upstream = forward(query)
+            if (upstream != null) {
+                response = upstream
+                if (q != null) {
+                    dnsLog.add(q.name, qtypeName(q.qtype), hit = false, ips = emptyList(), source = "upstream")
+                }
+            } else {
+                response = buildServFail(query)
+                dnsLog.add(
+                    domain = q?.name ?: "?",
+                    qtype = qtypeName(q?.qtype ?: 0),
+                    hit = false,
+                    ips = emptyList(),
+                    source = "upstream",
+                    note = "上游无响应",
+                )
+            }
+        }
+        sendResponse(req, response)
+    }
+
+    private fun forward(query: ByteArray): ByteArray? {
+        if (query.size < 12) return null
+        val servers = try {
+            upstreamProvider()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        for (server in servers) {
+            var socket: DatagramSocket? = null
+            try {
+                val s = DatagramSocket()
+                socket = s
+                protectSocket(s)
+                s.soTimeout = UPSTREAM_TIMEOUT_MS
+                val addr = InetAddress.getByName(server)
+                s.send(DatagramPacket(query, query.size, addr, DNS_PORT))
+                val buf = ByteArray(MAX_UPSTREAM_RESPONSE)
+                val packet = DatagramPacket(buf, buf.size)
+                s.receive(packet)
+                if (packet.length < 12) continue
+                if (buf[0] != query[0] || buf[1] != query[1]) continue // 事务 ID 不一致
+                return buf.copyOfRange(0, packet.length)
+            } catch (e: Exception) {
+                // 当前上游不可用，换下一个
+            } finally {
+                try {
+                    socket?.close()
+                } catch (e: Exception) {
+                    // ignore
+                }
+            }
+        }
+        return null
+    }
+
+    private fun sendResponse(req: DnsRequest, dnsPayload: ByteArray) {
+        if (dnsPayload.isEmpty()) return
+        val packet = buildResponsePacket(req, dnsPayload)
+        if (packet.size > MTU_LIMIT) {
+            Log.w(TAG, "响应报文过大被丢弃: ${packet.size} bytes")
+            return
+        }
+        synchronized(writeLock) {
+            try {
+                output.write(packet)
+                output.flush()
+            } catch (e: IOException) {
+                if (running) Log.w(TAG, "tun 写入失败: ${e.message}")
+            }
+        }
+    }
+
+    // ---------- TUN 包解析 / 构造 ----------
+
+    private fun parseRequest(packet: ByteArray, len: Int): DnsRequest? {
+        if (len < 28) return null
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+        if (version != 4) return null
+        val ihl = (packet[0].toInt() and 0x0F) * 4
+        if (ihl < 20 || len < ihl + 8) return null
+        if ((packet[9].toInt() and 0xFF) != 17) return null // 仅 UDP
+        val frag = ((packet[6].toInt() and 0x1F) shl 8) or (packet[7].toInt() and 0xFF)
+        if (frag != 0) return null
+        val totalLen = u16(packet, 2)
+        if (totalLen < ihl + 8 || totalLen > len) return null
+        if (!sameBytes(packet, 16, dnsDst)) return null // 目的地址必须是虚拟 DNS
+        val srcPort = u16(packet, ihl)
+        val dstPort = u16(packet, ihl + 2)
+        val udpLen = u16(packet, ihl + 4)
+        if (dstPort != DNS_PORT || udpLen < 8 + 12) return null
+        val payloadLen = udpLen - 8
+        if (ihl + 8 + payloadLen > totalLen) return null
+        return DnsRequest(
+            query = packet.copyOfRange(ihl + 8, ihl + 8 + payloadLen),
+            srcIp = packet.copyOfRange(12, 16),
+            srcPort = srcPort,
+            dstIp = packet.copyOfRange(16, 20),
+            dstPort = dstPort,
+        )
+    }
+
+    private fun buildResponsePacket(req: DnsRequest, payload: ByteArray): ByteArray {
+        val srcIp = req.dstIp
+        val dstIp = req.srcIp
+        val srcPort = req.dstPort
+        val dstPort = req.srcPort
+        val udpLen = 8 + payload.size
+        val total = 20 + udpLen
+        val p = ByteArray(total)
+        p[0] = 0x45
+        p[1] = 0
+        writeU16(p, 2, total)
+        writeU16(p, 4, 0)
+        writeU16(p, 6, 0x4000) // DF
+        p[8] = 64 // TTL
+        p[9] = 17 // UDP
+        writeU16(p, 10, 0)
+        System.arraycopy(srcIp, 0, p, 12, 4)
+        System.arraycopy(dstIp, 0, p, 16, 4)
+        writeU16(p, 10, checksum(p, 0, 20))
+
+        val u = 20
+        writeU16(p, u, srcPort)
+        writeU16(p, u + 2, dstPort)
+        writeU16(p, u + 4, udpLen)
+        writeU16(p, u + 6, 0)
+        System.arraycopy(payload, 0, p, u + 8, payload.size)
+        var udpSum = udpChecksum(srcIp, dstIp, p, u, udpLen)
+        if (udpSum == 0) udpSum = 0xFFFF
+        writeU16(p, u + 6, udpSum)
+        return p
+    }
+
+    private fun checksum(data: ByteArray, offset: Int, length: Int): Int {
+        var sum = 0
+        var i = offset
+        val end = offset + length
+        while (i + 1 < end) {
+            sum += ((data[i].toInt() and 0xFF) shl 8) or (data[i + 1].toInt() and 0xFF)
+            i += 2
+        }
+        if (i < end) sum += (data[i].toInt() and 0xFF) shl 8
+        while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
+        return sum.inv() and 0xFFFF
+    }
+
+    private fun udpChecksum(
+        srcIp: ByteArray,
+        dstIp: ByteArray,
+        packet: ByteArray,
+        udpOff: Int,
+        udpLen: Int,
+    ): Int {
+        var sum = 0
+        // 伪头部：src(4) + dst(4) + 0 + proto(17) + udpLen(2)
+        sum += u16(srcIp, 0) + u16(srcIp, 2) + u16(dstIp, 0) + u16(dstIp, 2)
+        sum += 17
+        sum += udpLen
+        var i = udpOff
+        val end = udpOff + udpLen
+        while (i + 1 < end) {
+            sum += ((packet[i].toInt() and 0xFF) shl 8) or (packet[i + 1].toInt() and 0xFF)
+            i += 2
+        }
+        if (i < end) sum += (packet[i].toInt() and 0xFF) shl 8
+        while ((sum ushr 16) != 0) sum = (sum and 0xFFFF) + (sum ushr 16)
+        return sum.inv() and 0xFFFF
+    }
+
+    // ---------- DNS 报文 ----------
+
+    private fun parseQuestion(msg: ByteArray): Question? {
+        if (msg.size < 17) return null
+        val flags = u16(msg, 2)
+        if ((flags and 0x8000) != 0) return null // QR=1，不是查询
+        if (((flags ushr 11) and 0x0F) != 0) return null // 只处理标准查询
+        if (u16(msg, 4) != 1) return null // 只处理单问题
+        var i = 12
+        val labels = ArrayList<String>()
+        while (i < msg.size) {
+            val len = msg[i].toInt() and 0xFF
+            i++
+            if (len == 0) break
+            if (len > 63 || i + len > msg.size) return null
+            labels.add(String(msg, i, len, Charsets.US_ASCII))
+            i += len
+        }
+        if (i + 4 > msg.size) return null
+        val qtype = u16(msg, i)
+        val qclass = u16(msg, i + 2)
+        if (qclass != 1) return null // 只处理 IN 类，其它走上游
+        if (labels.isEmpty()) return null
+        val name = labels.joinToString(".").lowercase(Locale.ROOT)
+        return Question(name, qtype, i + 4)
+    }
+
+    private fun buildResponse(query: ByteArray, questionEnd: Int, rcode: Int, answers: List<ByteArray>): ByteArray {
+        if (questionEnd > query.size || questionEnd < 12) return buildServFail(query)
+        val qSection = query.copyOfRange(12, questionEnd)
+        val out = ByteArray(12 + qSection.size + answers.sumOf { it.size })
+        out[0] = query[0]
+        out[1] = query[1]
+        var flags = 0x8000 // QR
+        flags = flags or (u16(query, 2) and 0x0100) // 复制 RD
+        flags = flags or 0x0080 // RA
+        flags = flags or (rcode and 0x0F)
+        writeU16(out, 2, flags)
+        writeU16(out, 4, 1) // QDCOUNT
+        writeU16(out, 6, answers.size) // ANCOUNT
+        writeU16(out, 8, 0) // NSCOUNT
+        writeU16(out, 10, 0) // ARCOUNT
+        System.arraycopy(qSection, 0, out, 12, qSection.size)
+        var off = 12 + qSection.size
+        for (a in answers) {
+            System.arraycopy(a, 0, out, off, a.size)
+            off += a.size
+        }
+        return out
+    }
+
+    private fun buildServFail(query: ByteArray): ByteArray {
+        if (query.size < 12) return ByteArray(0)
+        val out = query.copyOf()
+        var flags = 0x8000 // QR
+        flags = flags or (u16(query, 2) and 0x0100) // RD
+        flags = flags or 0x0080 // RA
+        flags = flags or RCODE_SERVFAIL
+        writeU16(out, 2, flags)
+        writeU16(out, 6, 0)
+        writeU16(out, 8, 0)
+        writeU16(out, 10, 0)
+        return out
+    }
+
+    private fun answerRecord(type: Int, ttl: Int, rdata: ByteArray): ByteArray {
+        val out = ByteArray(12 + rdata.size)
+        writeU16(out, 0, 0xC00C) // 压缩指针：指向 question 的域名
+        writeU16(out, 2, type)
+        writeU16(out, 4, 1) // IN
+        writeU16(out, 6, (ttl ushr 16) and 0xFFFF)
+        writeU16(out, 8, ttl and 0xFFFF)
+        writeU16(out, 10, rdata.size)
+        System.arraycopy(rdata, 0, out, 12, rdata.size)
+        return out
+    }
+
+    // ---------- 工具 ----------
+
+    private fun ipv4Bytes(ip: String): ByteArray? {
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return null
+        val out = ByteArray(4)
+        for (i in 0 until 4) {
+            val v = parts[i].toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            out[i] = v.toByte()
+        }
+        return out
+    }
+
+    private fun ipv6Bytes(ip: String): ByteArray? {
+        if (!ip.contains(':')) return null
+        return try {
+            // 仅解析字面量（含冒号时 Java 不会触发 DNS 查询）
+            val addr = InetAddress.getByName(ip).address
+            if (addr.size == 16) addr else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun qtypeName(qtype: Int): String = when (qtype) {
+        1 -> "A"
+        28 -> "AAAA"
+        5 -> "CNAME"
+        12 -> "PTR"
+        16 -> "TXT"
+        33 -> "SRV"
+        64 -> "SVCB"
+        65 -> "HTTPS"
+        255 -> "ANY"
+        else -> "TYPE$qtype"
+    }
+
+    private fun u16(buf: ByteArray, off: Int): Int {
+        if (off < 0 || off + 1 >= buf.size) return 0
+        return ((buf[off].toInt() and 0xFF) shl 8) or (buf[off + 1].toInt() and 0xFF)
+    }
+
+    private fun writeU16(buf: ByteArray, off: Int, value: Int) {
+        buf[off] = (value ushr 8).toByte()
+        buf[off + 1] = value.toByte()
+    }
+
+    private fun sameBytes(buf: ByteArray, off: Int, target: ByteArray): Boolean {
+        if (off < 0 || off + target.size > buf.size) return false
+        for (i in target.indices) {
+            if (buf[off + i] != target[i]) return false
+        }
+        return true
+    }
+
+    companion object {
+        private const val TAG = "DnsProxy"
+        private const val WORKERS = 4
+        private const val MAX_PACKET = 4096
+        private const val MAX_UPSTREAM_RESPONSE = 4096
+        private const val UPSTREAM_TIMEOUT_MS = 2500
+        private const val MTU_LIMIT = 1500
+        private const val DNS_PORT = 53
+        private const val TYPE_A = 1
+        private const val TYPE_AAAA = 28
+        private const val RCODE_NOERROR = 0
+        private const val RCODE_SERVFAIL = 2
+    }
+}
