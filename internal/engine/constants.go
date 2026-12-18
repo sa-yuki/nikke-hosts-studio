@@ -17,7 +17,7 @@ const (
 	MaxCheckPerFamily   = 8
 	QuickSpeedBytes     = 256 * 1024
 	DNSTimeoutMS        = 1000
-	DOHTokenTimeoutMS   = 4000
+	DOHTokenTimeoutMS   = 2500
 	MaxResolvePerFamily = 20
 	DetectCacheTTL      = 180 // 秒
 	SpeedMetaTTL        = 12 * 3600
@@ -40,18 +40,24 @@ var IPModeShort = map[string]string{"auto": "自动", "ipv4": "仅 IPv4", "ipv6"
 // 内置公共 DNS（UDP 53），国内优先，海外补足；查询时全部并行。
 var IPv4DNSServers = []string{
 	"223.5.5.5", "223.6.6.6", // AliDNS
-	"119.29.29.29",                       // DNSPod / 腾讯
+	"119.29.29.29", // DNSPod / 腾讯
 	"114.114.114.114", "114.114.115.115", // 114DNS
 	"180.76.76.76", "1.2.4.8", "210.2.4.8", // 百度 / CNNIC
 	"8.8.8.8", "8.8.4.4", // Google
 	"1.1.1.1", "1.0.0.1", // Cloudflare
-	"9.9.9.9", "149.112.112.112", // Quad9
+	"9.9.9.9", "149.112.112.112", // Quad9（安全过滤）
+	"9.9.9.10", "149.112.112.10", // Quad9（无过滤）
 	"208.67.222.222", "208.67.220.220", // OpenDNS
 	"94.140.14.14", "94.140.15.15", // AdGuard
-	"76.76.2.0",                          // ControlD
-	"185.222.222.222",                    // DNS.SB
-	"45.90.28.0",                         // NextDNS anycast
+	"76.76.2.0", "76.76.10.0", // ControlD
+	"185.222.222.222", "45.11.45.11", // DNS.SB
+	"45.90.28.0", "45.90.30.0", // NextDNS anycast
 	"101.101.101.101", "101.102.103.104", // Quad101
+	"77.88.8.8", "77.88.8.1", // Yandex DNS
+	"74.82.42.42", // Hurricane Electric
+	"64.6.64.6", "64.6.65.6", // Verisign Public DNS
+	"185.228.168.9", "185.228.169.9", // CleanBrowsing Security
+	"8.26.56.26", "8.20.247.20", // Comodo Secure DNS
 }
 
 var IPv6DNSServers = []string{
@@ -60,15 +66,27 @@ var IPv6DNSServers = []string{
 	"240c::6666", "240c::6644", // CFIEC IPv6 DNS
 	"2606:4700:4700::1111", "2606:4700:4700::1001", // Cloudflare
 	"2001:4860:4860::8888", "2001:4860:4860::8844", // Google
-	"2620:fe::fe", "2620:fe::9", // Quad9
+	"2620:fe::fe", "2620:fe::9", // Quad9（安全过滤）
+	"2620:fe::10", "2620:fe::fe:10", // Quad9（无过滤）
 	"2620:119:35::35", "2620:119:53::53", // OpenDNS
 	"2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff", // AdGuard
 	"2606:1a40::", "2606:1a40:1::", // ControlD
 	"2a09::", "2a11::", // DNS.SB
-	"2a00:1098:2b::1", "2a00:1098:2c::1", // UncensoredDNS
+	"2a07:a8c0::", "2a07:a8c1::", // NextDNS anycast
+	"2001:de4::101", "2001:de4::102", // Quad101
+	"2001:67c:28a4::", "2a01:3a0:53:53::", // UncensoredDNS anycast / unicast
+	"2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff", // Yandex DNS
+	"2001:470:20::2", // Hurricane Electric
+	"2620:74:1b::1:1", "2620:74:1c::2:2", // Verisign Public DNS
+	"2a0d:2a00:1::2", "2a0d:2a00:2::2", // CleanBrowsing Security
 }
 
-var DOHServers = []string{"https://doh.pub/dns-query"}
+// 内置 DoH（RFC 8484，POST application/dns-message）。
+// 仅保留原有的 doh.pub：国内 DoH 与国内 UDP 同出口，对 NIKKE 域名同样返回黑洞记录，
+// 堆更多国内端点不会带来可用候选；实测海外 DoH 在当前网络全部超时/被重置，也不可用。
+var DOHServers = []string{
+	"https://doh.pub/dns-query", // DNSPod / 腾讯
+}
 
 // IPv6 出口探测目标：只做提示，不用于丢弃候选。
 var IPv6EgressProbes = []string{
@@ -176,7 +194,8 @@ var EdgeOneV6Donors = []string{
 
 var EdgeOneDNSServers = []string{
 	"2606:4700:4700::1111", "2606:4700:4700::1001",
-	"2001:4860:4860::8888", "2620:fe::fe",
+	"2001:4860:4860::8888", "2001:4860:4860::8844",
+	"2620:fe::fe", "2620:fe::9",
 }
 
 const (

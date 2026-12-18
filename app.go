@@ -87,6 +87,11 @@ func (a *App) TestDNS(family int) []engine.DNSProbe {
 	return a.engine.TestDNS(family)
 }
 
+// TestDOH 测试内置 DoH 服务器的响应。
+func (a *App) TestDOH() []engine.DNSProbe {
+	return a.engine.TestDOH()
+}
+
 // TestIPv6Egress 重新探测本机是否有可用的 IPv6 出口。
 func (a *App) TestIPv6Egress() bool {
 	return a.engine.ProbeIPv6Egress()

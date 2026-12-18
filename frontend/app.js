@@ -258,7 +258,7 @@ const state = {
   action: null,
   defaults: null, defaultsBusy: false, defaultsProgress: { percent: 0, message: '' },
   settingsTab: 'ipv6',
-  dns: { family: 4, busy: false, results: { 4: null, 6: null } },
+  dns: { family: 4, busy: false, results: { 4: null, 6: null, doh: null } },
   seed: { busy: false, result: null },
   speed: { busy: false, result: null },
   egress: null, egressBusy: false,
@@ -1198,7 +1198,7 @@ function settingsView() {
   const seed = state.seed;
   const speed = state.speed;
   const dns = state.dns;
-  const dnsFamily = v6On ? dns.family : 4;
+  const dnsFamily = (dns.family === 6 && !v6On) ? 4 : dns.family;
   const dnsRows = dns.results[dnsFamily];
 
   const egressBadge = state.egress === true ? '<span class="badge ok">IPv6 出口可用</span>' : state.egress === false ? '<span class="badge bad">IPv6 出口不可用</span>' : '<span class="badge muted">出口未探测</span>';
@@ -1232,12 +1232,14 @@ function settingsView() {
 
   const dnsBody = dnsRows
     ? (dnsRows.length ? `<div class="table-wrap"><table class="tbl probe-tbl"><thead><tr><th>服务器</th><th>状态</th><th>耗时</th><th>返回地址</th></tr></thead><tbody>${dnsRows.map((p) => `<tr>
-        <td class="ip-cell">${esc(p.server)}</td>
+        <td class="ip-cell"${String(p.server).startsWith('http') ? ' style="white-space:normal;word-break:break-all"' : ''}>${esc(p.server)}</td>
         <td>${p.ok ? '<span class="badge ok">OK</span>' : '<span class="badge bad">超时 / 失败</span>'}</td>
         <td class="num dim">${p.ok ? `${p.ms} ms` : '—'}</td>
         <td class="ip-cell" style="font-weight:400">${p.ips?.length ? esc(p.ips.slice(0, 2).join(', ')) : '<span class="muted">无记录</span>'}</td>
       </tr>`).join('')}</tbody></table></div>` : '<div class="muted" style="font-size:12.5px">没有结果</div>')
-    : `<div class="muted" style="font-size:12.5px">用内置 ${dnsFamily === 6 ? 'IPv6' : 'IPv4'} DNS 查询 <span class="mono">dns.alidns.com</span> 的 ${dnsFamily === 6 ? 'AAAA' : 'A'} 记录，检验哪些 DNS 在当前网络下可用。</div>`;
+    : (dnsFamily === 'doh'
+      ? `<div class="muted" style="font-size:12.5px">用内置 DoH（RFC 8484）查询 <span class="mono">dns.alidns.com</span> 的 A 记录，检验哪些 DoH 服务器在当前网络下可用。</div>`
+      : `<div class="muted" style="font-size:12.5px">用内置 ${dnsFamily === 6 ? 'IPv6' : 'IPv4'} DNS 查询 <span class="mono">dns.alidns.com</span> 的 ${dnsFamily === 6 ? 'AAAA' : 'A'} 记录，检验哪些 DNS 在当前网络下可用。</div>`);
 
   const kv = [
     ['数据目录', st.paths.base],
@@ -1303,9 +1305,10 @@ function settingsView() {
           <div class="dns-tabs">
             <button class="dns-tab ${dnsFamily === 4 ? 'active' : ''}" data-action="dns-tab" data-family="4">IPv4 DNS · ${st.dnsIPv4Count} 台</button>
             ${v6On ? `<button class="dns-tab ${dnsFamily === 6 ? 'active' : ''}" data-action="dns-tab" data-family="6">IPv6 DNS · ${st.dnsIPv6Count} 台</button>` : ''}
+            <button class="dns-tab ${dnsFamily === 'doh' ? 'active' : ''}" data-action="dns-tab" data-family="doh">DoH · ${st.dohCount} 台</button>
           </div>
           <button class="btn btn-ghost btn-sm" data-action="test-dns" ${dns.busy ? 'disabled' : ''}>${dns.busy ? '<span class="spinner sm"></span> 查询中…' : `${ico('play', 13)} 开始测试`}</button>
-          <span class="muted" style="font-size:11.5px;margin-left:auto">DoH × ${st.dohCount}（doh.pub）</span>
+          <span class="muted" style="font-size:11.5px;margin-left:auto">DoH × ${st.dohCount}（RFC 8484）</span>
         </div>
         ${dnsBody}
       </section>`;
@@ -1864,10 +1867,11 @@ async function testDNS() {
   state.dns.busy = true;
   render();
   try {
-    const rows = await api.testDNS(family);
+    const rows = family === 'doh' ? await api.testDOH() : await api.testDNS(family);
     state.dns.results[family] = rows || [];
     const ok = (rows || []).filter((p) => p.ok).length;
-    toast(`IPv${family} DNS 测试完成：${ok} / ${(rows || []).length} 台可用`, 'ok');
+    const label = family === 'doh' ? 'DoH' : `IPv${family} DNS`;
+    toast(`${label} 测试完成：${ok} / ${(rows || []).length} 台可用`, 'ok');
   } catch (e) { toast('DNS 测试失败：' + (e?.message || e), 'error'); } finally {
     state.dns.busy = false; render();
   }
@@ -2033,10 +2037,12 @@ function bindEvents() {
       case 'clear-speed':
         setSpeedPath(true);
         break;
-      case 'dns-tab':
-        state.dns.family = Number(el.dataset.family) === 6 ? 6 : 4;
+      case 'dns-tab': {
+        const fam = el.dataset.family;
+        state.dns.family = fam === 'doh' ? 'doh' : (Number(fam) === 6 ? 6 : 4);
         render();
         break;
+      }
       case 'settings-tab':
         state.settingsTab = el.dataset.tab || 'ipv6';
         render();

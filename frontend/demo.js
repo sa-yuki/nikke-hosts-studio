@@ -130,8 +130,8 @@ const HOSTS_HEADER = [
 const HOSTS_TAIL = [
   '',
   '# ---- 其它本地记录 ----',
-  '192.168.1.10    nas.local # 家庭 NAS',
-  '10.0.0.2        printer.lan',
+  '192.0.2.10      nas.local # 家庭 NAS',
+  '198.51.100.2    printer.lan',
 ];
 
 function buildHostsText(nikkeLines) {
@@ -322,7 +322,7 @@ async function demoScan(req) {
     if (demo.cancelled) throw new Error('检测已取消');
     progress('prepare', '', 0, targets.length, 8, `正在解析 ${targets.length} 个域名的候选地址…`);
     recLog('');
-    recLog(`  正在解析 ${targets.length} 个域名的候选地址（系统 DNS + ${24 + 21} 台公共 DNS + DoH）…`);
+    recLog(`  正在解析 ${targets.length} 个域名的候选地址（系统 DNS + ${37 + 35} 台公共 DNS + DoH）…`);
     await sleep(700);
     if (demo.cancelled) throw new Error('检测已取消');
     const results = [];
@@ -400,7 +400,7 @@ function demoState() {
     v6Seeds: demo.v6Seeds, builtinV6: demo.builtinV6,
     speedCache: demo.speedPath, speedMeta: demo.speedMeta,
     applyLogTail: demo.applyLogTail,
-    dnsIPv4Count: 24, dnsIPv6Count: 21, dohCount: 1,
+    dnsIPv4Count: 37, dnsIPv6Count: 35, dohCount: 1,
     ipv6Available: demo.ipv6Available,
     paths: {
       base: BASE, hosts: 'C:\\Windows\\System32\\drivers\\etc\\hosts', backupDir: BASE + '\\backup',
@@ -647,6 +647,13 @@ export function createDemoApi() {
       await sleep(450);
       return servers.map((s, i) => ({
         server: s, ok: i !== 5, ms: 12 + Math.floor(Math.random() * 70), ips: i === 5 ? [] : (family === 6 ? ['2400:3200::1', '2400:3200:baba::1'] : ['223.5.5.5', '223.6.6.6']),
+      }));
+    },
+    testDOH: async () => {
+      const servers = ['https://doh.pub/dns-query'];
+      await sleep(450);
+      return servers.map((s) => ({
+        server: s, ok: true, ms: 120 + Math.floor(Math.random() * 180), ips: ['223.5.5.5', '223.6.6.6'],
       }));
     },
     testIPv6Egress: async () => { await sleep(450); return demo.ipv6Available; },

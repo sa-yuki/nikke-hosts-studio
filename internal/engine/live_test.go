@@ -6,6 +6,43 @@ import (
 	"testing"
 )
 
+// TestLiveDNS 真实网络检查内置 IPv4 DNS / DoH 与域名解析，默认跳过。
+func TestLiveDNS(t *testing.T) {
+	if os.Getenv("NIKKE_LIVE") == "" {
+		t.Skip("set NIKKE_LIVE=1 to run live network test")
+	}
+	dir := t.TempDir()
+	paths := BuildPaths(dir, filepath.Join(dir, "hosts"))
+	e := New(paths, nil)
+	v4 := e.TestDNS(4)
+	okV4 := 0
+	for _, p := range v4 {
+		if p.OK {
+			okV4++
+		}
+	}
+	if len(v4) != len(IPv4DNSServers) || okV4 == 0 {
+		t.Errorf("IPv4 DNS probes: %d/%d ok", okV4, len(v4))
+	}
+	doh := e.TestDOH()
+	okDOH := 0
+	for _, p := range doh {
+		if p.OK {
+			okDOH++
+		} else {
+			t.Logf("DoH failed: %+v", p)
+		}
+	}
+	if len(doh) != len(DOHServers) || okDOH == 0 {
+		t.Errorf("DoH probes: %d/%d ok", okDOH, len(doh))
+	}
+	ips := e.resolveIPs("nikke-jp.com", 4)
+	if len(ips) == 0 {
+		t.Errorf("resolveIPs(nikke-jp.com) returned no IPv4")
+	}
+	t.Logf("IPv4 DNS ok=%d/%d, DoH ok=%d/%d, nikke-jp.com IPv4=%v", okV4, len(v4), okDOH, len(doh), ips)
+}
+
 // TestLiveScan 真实网络冒烟测试：默认跳过，设置 NIKKE_LIVE=1 后运行。
 // 会真实查询 DNS、校验证书与测速，不写入系统 hosts（使用临时目录）。
 func TestLiveScan(t *testing.T) {

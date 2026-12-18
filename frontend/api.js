@@ -36,6 +36,7 @@ function wrapBridge(b) {
     removeV6Seed: make('RemoveV6Seed'),
     setSpeedPath: make('SetSpeedPath'),
     testDNS: make('TestDNS'),
+    testDOH: make('TestDOH'),
     testIPv6Egress: make('TestIPv6Egress'),
     openDataDir: make('OpenDataDir'),
   };

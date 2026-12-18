@@ -298,6 +298,7 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		return nil, errors.New("无法保存 IP 模式，请检查目录权限")
 	}
 	e.reloadV6Seeds()
+	e.resetDNSCache()
 
 	start := time.Now()
 	res := &ScanResult{

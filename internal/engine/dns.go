@@ -150,17 +150,25 @@ func dnsBuildQuery(domain string, qtype uint16) ([]byte, uint16, error) {
 		return nil, 0, err
 	}
 	id := binary.BigEndian.Uint16(idb[:])
-	pkt := make([]byte, 12, 12+len(qname)+4)
+	pkt := make([]byte, 12, 12+len(qname)+4+11)
 	binary.BigEndian.PutUint16(pkt[0:2], id)
 	binary.BigEndian.PutUint16(pkt[2:4], 0x0100)
 	binary.BigEndian.PutUint16(pkt[4:6], 1)
+	binary.BigEndian.PutUint16(pkt[10:12], 1) // ARCOUNT = 1（EDNS0 OPT）
 	pkt = append(pkt, qname...)
 	pkt = binary.BigEndian.AppendUint16(pkt, qtype)
 	pkt = binary.BigEndian.AppendUint16(pkt, 1)
+	// EDNS0 OPT 伪记录：根域名 + TYPE=41 + UDP 负载 1232 + TTL=0 + RDLEN=0
+	pkt = append(pkt, 0)
+	pkt = binary.BigEndian.AppendUint16(pkt, 41)
+	pkt = binary.BigEndian.AppendUint16(pkt, 1232)
+	pkt = binary.BigEndian.AppendUint32(pkt, 0)
+	pkt = binary.BigEndian.AppendUint16(pkt, 0)
 	return pkt, id, nil
 }
 
-// dnsQuery 向指定 DNS 服务器发一次 UDP 查询。失败 ok=false；成功返回列表（可能为空）。
+// dnsQuery 向指定 DNS 服务器发一次 UDP 查询；响应被截断（TC）时自动改用 TCP 重试。
+// 失败 ok=false；成功返回列表（可能为空）。
 func dnsQuery(server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
 	if timeout <= 0 {
 		timeout = DNSTimeoutMS * time.Millisecond
@@ -177,20 +185,57 @@ func dnsQuery(server, domain string, qtype uint16, timeout time.Duration) ([]str
 	if err != nil {
 		return nil, false
 	}
-	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(packet); err != nil {
+		_ = conn.Close()
 		return nil, false
 	}
 	buf := make([]byte, 4096)
 	n, err := conn.Read(buf)
+	_ = conn.Close()
 	if err != nil {
 		return nil, false
+	}
+	if n >= 12 && binary.BigEndian.Uint16(buf[0:2]) == id && binary.BigEndian.Uint16(buf[2:4])&0x0200 != 0 {
+		return dnsQueryTCP(server, packet, id, qtype, timeout)
 	}
 	return parseDNSResponse(buf[:n], id, qtype)
 }
 
-// dohQuery 通过 DoH（腾讯云 DNSPod doh.pub）查询 A/AAAA。
+// dnsQueryTCP 以 TCP 重发同一查询（2 字节长度前缀），用于处理 TC 截断响应。
+func dnsQueryTCP(server string, packet []byte, id uint16, qtype uint16, timeout time.Duration) ([]string, bool) {
+	network := "tcp4"
+	if IPVersion(server) == 6 {
+		network = "tcp6"
+	}
+	conn, err := net.DialTimeout(network, net.JoinHostPort(server, "53"), timeout)
+	if err != nil {
+		return nil, false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	msg := make([]byte, 2+len(packet))
+	binary.BigEndian.PutUint16(msg[0:2], uint16(len(packet)))
+	copy(msg[2:], packet)
+	if _, err := conn.Write(msg); err != nil {
+		return nil, false
+	}
+	var lenBuf [2]byte
+	if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+		return nil, false
+	}
+	size := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if size < 12 {
+		return nil, false
+	}
+	resp := make([]byte, size)
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		return nil, false
+	}
+	return parseDNSResponse(resp, id, qtype)
+}
+
+// dohQuery 通过指定 DoH 服务器（RFC 8484 POST）查询 A/AAAA。
 func (e *Engine) dohQuery(server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
 	if timeout <= 0 {
 		timeout = DOHTokenTimeoutMS * time.Millisecond
@@ -226,6 +271,7 @@ func dnsCacheKey(domain string, qtype uint16) string {
 	return domain + "|" + itoa(int(qtype))
 }
 
+// dohLookupAll 并行查询所有可用的内置 DoH 服务器并合并去重。
 func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
 	if qtype == 28 && !e.ipv6EgressOK() {
 		return []string{}
@@ -237,23 +283,39 @@ func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
 		e.cache.mu.Unlock()
 		return append([]string{}, v...)
 	}
-	e.cache.mu.Unlock()
-	out := []string{}
+	servers := make([]string, 0, len(DOHServers))
 	for _, server := range DOHServers {
-		e.cache.mu.Lock()
-		dead := e.cache.dohDead[server]
-		e.cache.mu.Unlock()
-		if dead {
-			continue
+		if !e.cache.dohDead[server] {
+			servers = append(servers, server)
 		}
-		result, ok := e.dohQuery(server, domain, qtype, 0)
-		if !ok {
+	}
+	e.cache.mu.Unlock()
+
+	type dohRes struct {
+		ips []string
+		ok  bool
+	}
+	results := make([]dohRes, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Add(1)
+		go func(i int, server string) {
+			defer wg.Done()
+			ips, ok := e.dohQuery(server, domain, qtype, 0)
+			results[i] = dohRes{ips: ips, ok: ok}
+		}(i, server)
+	}
+	wg.Wait()
+
+	out := []string{}
+	for i, r := range results {
+		if !r.ok {
 			e.cache.mu.Lock()
-			e.cache.dohDead[server] = true
+			e.cache.dohDead[servers[i]] = true
 			e.cache.mu.Unlock()
 			continue
 		}
-		for _, ip := range result {
+		for _, ip := range r.ips {
 			if !containsString(out, ip) {
 				out = append(out, ip)
 			}
@@ -263,6 +325,16 @@ func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
 	e.cache.doh[key] = out
 	e.cache.mu.Unlock()
 	return append([]string{}, out...)
+}
+
+// resetDNSCache 清空 DNS 查询缓存与失败标记（每次 Scan 开始时调用，避免一次抖动永久禁用服务器）。
+func (e *Engine) resetDNSCache() {
+	e.cache.mu.Lock()
+	e.cache.dnsAll = map[string][]string{}
+	e.cache.doh = map[string][]string{}
+	e.cache.dnsDead = map[string]bool{}
+	e.cache.dohDead = map[string]bool{}
+	e.cache.mu.Unlock()
 }
 
 // dnsLookupAll 同时向所有可用的内置 IPv4 / IPv6 DNS 查询并合并去重。
@@ -292,7 +364,7 @@ func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
 	jobs := make(chan string)
 	results := make(chan res, len(servers))
 	var wg sync.WaitGroup
-	workers := 8
+	workers := 16
 	if len(servers) < workers {
 		workers = len(servers)
 	}
@@ -504,7 +576,7 @@ func (e *Engine) testDNS(family int) []DNSProbe {
 	}
 	out := make([]DNSProbe, len(servers))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 12)
+	sem := make(chan struct{}, 16)
 	for i, s := range servers {
 		wg.Add(1)
 		go func(i int, s string) {
@@ -527,5 +599,29 @@ func (e *Engine) testDNS(family int) []DNSProbe {
 // IPv6EgressOK 对外暴露本机 IPv6 出口探测结果（界面设置页使用）。
 func (e *Engine) IPv6EgressOK() bool { return e.ipv6EgressOK() }
 
+// testDOH 查询内置 DoH 列表对 dns.alidns.com 的响应（诊断用）。
+func (e *Engine) testDOH() []DNSProbe {
+	out := make([]DNSProbe, len(DOHServers))
+	var wg sync.WaitGroup
+	for i, s := range DOHServers {
+		wg.Add(1)
+		go func(i int, s string) {
+			defer wg.Done()
+			t0 := time.Now()
+			ips, ok := e.dohQuery(s, "dns.alidns.com", 1, 3*time.Second)
+			ms := int(time.Since(t0).Milliseconds())
+			if ips == nil {
+				ips = []string{}
+			}
+			out[i] = DNSProbe{Server: s, OK: ok, MS: ms, IPs: ips}
+		}(i, s)
+	}
+	wg.Wait()
+	return out
+}
+
 // TestDNS 对外暴露内置公共 DNS 测试（family: 4 / 6）。
 func (e *Engine) TestDNS(family int) []DNSProbe { return e.testDNS(family) }
+
+// TestDOH 对外暴露内置 DoH 测试。
+func (e *Engine) TestDOH() []DNSProbe { return e.testDOH() }

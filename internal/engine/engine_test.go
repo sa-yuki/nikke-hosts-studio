@@ -432,6 +432,94 @@ func TestParseDNSResponse(t *testing.T) {
 	if !ok || len(ips) != 0 {
 		t.Errorf("nxdomain should be ok with empty list, got %v %v", ips, ok)
 	}
+	// TC（截断）响应必须判为无效，交给 TCP 重试
+	tc := append([]byte{}, msg...)
+	tc[2] |= 0x02
+	if _, ok := parseDNSResponse(tc, 0x1234, 1); ok {
+		t.Errorf("truncated response should be rejected")
+	}
+}
+
+func TestDNSBuildQueryEDNS0(t *testing.T) {
+	pkt, id, err := dnsBuildQuery("nikke-jp.com", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binary.BigEndian.Uint16(pkt[0:2]) != id {
+		t.Errorf("query id mismatch")
+	}
+	if got := binary.BigEndian.Uint16(pkt[10:12]); got != 1 {
+		t.Fatalf("ARCOUNT=%d want 1 (EDNS0 OPT)", got)
+	}
+	opt := pkt[len(pkt)-11:]
+	if opt[0] != 0 {
+		t.Errorf("OPT root name = %d want 0", opt[0])
+	}
+	if got := binary.BigEndian.Uint16(opt[1:3]); got != 41 {
+		t.Errorf("OPT type = %d want 41", got)
+	}
+	if got := binary.BigEndian.Uint16(opt[3:5]); got != 1232 {
+		t.Errorf("EDNS0 UDP payload = %d want 1232", got)
+	}
+	if got := binary.BigEndian.Uint16(opt[9:11]); got != 0 {
+		t.Errorf("OPT RDLEN = %d want 0", got)
+	}
+}
+
+func TestBuiltinDNSServers(t *testing.T) {
+	unique := func(name string, list []string) {
+		seen := map[string]bool{}
+		for _, s := range list {
+			if seen[s] {
+				t.Errorf("%s 存在重复条目 %q", name, s)
+			}
+			seen[s] = true
+		}
+	}
+	unique("IPv4DNSServers", IPv4DNSServers)
+	unique("IPv6DNSServers", IPv6DNSServers)
+	unique("DOHServers", DOHServers)
+	unique("EdgeOneDNSServers", EdgeOneDNSServers)
+	for _, s := range IPv4DNSServers {
+		if IPVersion(s) != 4 {
+			t.Errorf("IPv4DNSServers 条目 %q 不是合法 IPv4", s)
+		}
+	}
+	for _, s := range IPv6DNSServers {
+		if IPVersion(s) != 6 {
+			t.Errorf("IPv6DNSServers 条目 %q 不是合法 IPv6", s)
+		}
+		if s == "2a00:1098:2b::1" || s == "2a00:1098:2c::1" {
+			t.Errorf("NAT64/DNS64 服务器 %q 不应作为公共递归 DNS 使用", s)
+		}
+	}
+	for _, s := range EdgeOneDNSServers {
+		if IPVersion(s) != 6 {
+			t.Errorf("EdgeOneDNSServers 条目 %q 不是合法 IPv6", s)
+		}
+	}
+	for _, s := range DOHServers {
+		if !strings.HasPrefix(s, "https://") || !strings.HasSuffix(s, "/dns-query") {
+			t.Errorf("DOHServers 条目 %q 不是 RFC 8484 HTTPS 端点", s)
+		}
+	}
+}
+
+func TestResetDNSCache(t *testing.T) {
+	e, _, _ := testEngine(t)
+	e.cache.mu.Lock()
+	e.cache.dnsAll["nikke-jp.com|1"] = []string{"43.174.12.42"}
+	e.cache.doh["nikke-jp.com|1"] = []string{"43.174.12.42"}
+	e.cache.dnsDead["1.1.1.1"] = true
+	e.cache.dohDead["https://doh.pub/dns-query"] = true
+	e.cache.mu.Unlock()
+	e.resetDNSCache()
+	e.cache.mu.Lock()
+	defer e.cache.mu.Unlock()
+	if len(e.cache.dnsAll) != 0 || len(e.cache.doh) != 0 || len(e.cache.dnsDead) != 0 || len(e.cache.dohDead) != 0 {
+		t.Errorf("DNS 缓存/失败标记未完全清空: all=%d doh=%d dead=%d dohDead=%d",
+			len(e.cache.dnsAll), len(e.cache.doh), len(e.cache.dnsDead), len(e.cache.dohDead))
+	}
 }
 
 func TestNKDBDecryptFixture(t *testing.T) {
