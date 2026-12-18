@@ -78,7 +78,7 @@ function backupRawHTML(p) {
   }
   const body = lines.map((l, i) => {
     const isComment = l.trim().startsWith('#');
-    const isNikke = !isComment && /nikke/i.test(l);
+    const isNikke = !isComment && /nikke|blablalink|playerinfinite|levelinfinite|intlgame/i.test(l);
     return `<div class="raw-line${isNikke ? ' is-nikke' : ''}${isComment ? ' is-comment' : ''}"><span class="raw-no">${i + 1}</span><span>${esc(l) || ' '}</span></div>`;
   }).join('');
   return `<div class="bp-raw">${body}</div>

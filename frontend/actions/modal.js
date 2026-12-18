@@ -64,9 +64,9 @@ export function openAccelModal(store) {
   const doms = new Set(entries.map((e) => e.domain)).size;
   const servers = new Set(entries.map((e) => e.ip)).size;
   const body = `
-    <div>将用推荐清单中的 <b class="strong">${entries.length}</b> 条地址（集中在 <b class="strong">${servers}</b> 个服务器）加速 <b class="strong">${doms}</b> 个 NIKKE 域名：</div>
+    <div>将用推荐清单中的 <b class="strong">${entries.length}</b> 条地址（集中在 <b class="strong">${servers}</b> 个服务器）加速 <b class="strong">${doms}</b> 个域名：</div>
     ${entriesPreview(entries)}
-    <div class="banner info">${ico('shield', 15)}<div>首次启用会弹出系统「VPN 连接请求」，请点 <b>确定 / 允许</b>。启用后只接管目标游戏的 NIKKE 域名解析，其它应用和其它域名不受影响；建议先启用加速再启动游戏。</div></div>`;
+    <div class="banner info">${ico('shield', 15)}<div>首次启用会弹出系统「VPN 连接请求」，请点 <b>确定 / 允许</b>。启用后只接管规则内域名的解析（NIKKE 游戏与官方论坛），其它域名不受影响；建议先启用加速再启动游戏。</div></div>`;
   openModal(store, {
     icon: 'shield', title: '启用本地 DNS 加速？',
     sub: `写入模式 ${MODE_LABEL[store.state.st?.mode] || '自动'} · 仅接管游戏 DNS · 可随时停止`,
@@ -78,23 +78,23 @@ export function openAccelModal(store) {
   });
 }
 
-// 桌面端：一键清空 hosts 中的 NIKKE 记录
+// 桌面端：一键清空 hosts 中本工具管理的记录（NIKKE 游戏与官方论坛）
 export function openClearHostsModal(store) {
   const cur = store.state.st?.current || [];
-  if (!cur.length) { toast('hosts 中没有 NIKKE 记录', 'warn'); return; }
+  if (!cur.length) { toast('hosts 中没有 NIKKE / 官方论坛记录', 'warn'); return; }
   const doms = new Set(cur.map((c) => c.domain)).size;
   const servers = new Set(cur.map((c) => c.ip)).size;
   const rawCount = (store.state.st?.rawHostsLines || []).length;
   const rawNote = rawCount > cur.length
-    ? `<div class="banner warn">${ico('terminal', 15)}<div>另有 <b>${rawCount - cur.length}</b> 行包含 nikke 字样但不是生效记录（例如整行注释 <code># ... nikke ...</code>），清空不会改动它们，可在「hosts 原始行」查看。</div></div>`
+    ? `<div class="banner warn">${ico('terminal', 15)}<div>另有 <b>${rawCount - cur.length}</b> 行包含 NIKKE 字样但不是生效记录（例如整行注释 <code># ... nikke ...</code>），清空不会改动它们，可在「hosts 原始行」查看。</div></div>`
     : '';
   const body = `
-    <div>将删除 hosts 中 <b class="strong">${cur.length}</b> 条 NIKKE 记录（涉及 <b class="strong">${doms}</b> 个域名、<b class="strong">${servers}</b> 个服务器 IP）：</div>
+    <div>将删除 hosts 中 <b class="strong">${cur.length}</b> 条 NIKKE / 官方论坛记录（涉及 <b class="strong">${doms}</b> 个域名、<b class="strong">${servers}</b> 个服务器 IP）：</div>
     ${entriesPreview(cur)}
-    <div class="banner danger">${ico('alert', 15)}<div>只移除包含 <b>nikke</b> 的 hosts 记录，其它网站 / 系统记录保持原样；多域名行里只摘掉 NIKKE 域名。清空前会自动完整备份 hosts，之后可在「备份恢复」里找回。</div></div>
+    <div class="banner danger">${ico('alert', 15)}<div>只移除本工具管理的域名记录（包含 <b>nikke</b> 的域名与已登记的官方论坛相关域名），其它网站 / 系统记录保持原样；多域名行里只摘掉这些域名。清空前会自动完整备份 hosts，之后可在「备份恢复」里找回。</div></div>
     ${rawNote}`;
   openModal(store, {
-    icon: 'trash', tone: 'danger', title: '一键清空 NIKKE hosts 配置？', sub: '删除通过本工具写入的 hosts 记录 · 修改前自动备份', body,
+    icon: 'trash', tone: 'danger', title: '一键清空 NIKKE / 官方论坛 hosts 配置？', sub: '删除通过本工具写入的 hosts 记录 · 修改前自动备份', body,
     confirmText: `确认清空 ${cur.length} 条记录`, confirmTone: 'danger',
     onConfirm: () => {
       closeModal(store);

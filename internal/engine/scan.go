@@ -335,7 +335,7 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 				p.dynV6 = e.discoverCloudfrontV6(domain, 4)
 			}
 			p.dynV4 = e.discoverCloudfrontV4(domain, 6)
-		} else if v6OK {
+		} else if v6OK && isEdgeOneDomain(domain) {
 			p.dynV6 = e.discoverEdgeOneV6(domain, 4)
 		}
 		prep[i] = p
@@ -386,6 +386,8 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		familyLabel := "EdgeOne"
 		if isCloud {
 			familyLabel = "CloudFront"
+		} else if !isEdgeOneDomain(domain) {
+			familyLabel = ""
 		}
 		dynV6 := p.dynV6
 		if v6OK {

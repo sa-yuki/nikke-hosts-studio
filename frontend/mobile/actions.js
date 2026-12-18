@@ -331,6 +331,20 @@ export function selectDomains(store, kind) {
 
 /* ---------- 系统设置 ---------- */
 
+// 切换 DNS 接管范围：false=仅目标游戏（per-app），true=全机 DNS 模式（排除本应用）；下次启用加速生效
+export async function setDnsMode(store, fullDevice) {
+  const vpn = store.state.mobile?.vpn || {};
+  if (!!vpn.fullDevice === !!fullDevice) return;
+  try {
+    const res = await api.setDnsMode(!!fullDevice);
+    if (res?.state) store.setState((s) => { s.mobile = res.state; });
+    else await refreshMobile(store);
+    toast(res?.message || (fullDevice ? '已切换为全机 DNS 模式' : '已切换为仅目标游戏'), 'ok', 3600);
+  } catch (e) {
+    toast('切换 DNS 接管范围失败：' + String(e?.message || e), 'error', 4200);
+  }
+}
+
 export async function openVpnSettings(store) {
   if (isDemo) { toast('演示模式：真机上会打开系统 VPN 设置', 'info', 2400); return; }
   try {

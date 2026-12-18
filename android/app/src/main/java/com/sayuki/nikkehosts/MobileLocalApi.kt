@@ -22,6 +22,7 @@ class LocalApiException(message: String) : Exception(message)
  *   RollbackRules      回滚到指定快照 + 热加载
  *   GetDnsLog          最近 DNS 拦截日志
  *   OpenVpnSettings    打开系统 VPN 设置页
+ *   SetDnsMode         切换 DNS 接管范围（仅目标游戏 / 全机 DNS 模式），下次启用加速生效
  */
 class MobileLocalApi(
     private val context: Context,
@@ -43,6 +44,7 @@ class MobileLocalApi(
         "RollbackRules" -> rollbackRules(reqJson)
         "GetDnsLog" -> dnsLogJson(reqJson)
         "OpenVpnSettings" -> openVpnSettings()
+        "SetDnsMode" -> setDnsMode(reqJson)
         else -> throw LocalApiException("未知的移动端本地方法: $method")
     }
 
@@ -66,6 +68,7 @@ class MobileLocalApi(
             put("available", st.available)
             put("targetPackage", st.targetPackage ?: JSONObject.NULL)
             put("perApp", st.perApp)
+            put("fullDevice", st.fullDevice)
             put("startedAt", st.startedAt ?: JSONObject.NULL)
             put("message", st.message)
         }
@@ -206,6 +209,26 @@ class MobileLocalApi(
         throw LocalApiException("找不到系统 VPN 设置页面")
     }
 
+    /** 切换 DNS 接管范围：{"fullDevice":true} 为全机 DNS 模式，false 为仅目标游戏；下次启用加速生效。 */
+    private fun setDnsMode(reqJson: String): String {
+        val ctrl = vpn ?: throw LocalApiException("VPN 加速服务尚未接入")
+        val enabled = try {
+            JSONObject(reqJson).optBoolean("fullDevice", false)
+        } catch (e: Exception) {
+            throw LocalApiException("参数不是有效 JSON")
+        }
+        val st = ctrl.setFullDevice(enabled)
+        val label = if (enabled) "全机 DNS 模式（已排除本应用）" else "仅目标游戏"
+        val runningNote = if (st.running) "；当前加速运行中，需停止后重新启用生效" else ""
+        store.appendLog(listOf("DNS 接管范围已切换为：$label$runningNote"))
+        return JSONObject().apply {
+            put("ok", true)
+            put("fullDevice", enabled)
+            put("message", "已切换为「$label」" + if (st.running) "，重新启用加速后生效" else "")
+            put("state", stateJson())
+        }.toString()
+    }
+
     // ---------- 辅助 ----------
 
     /** 规则变更后通知 VPN 热加载，返回可展示的说明文案；失败不抛错。 */
@@ -274,6 +297,7 @@ class MobileLocalApi(
             "RollbackRules",
             "GetDnsLog",
             "OpenVpnSettings",
+            "SetDnsMode",
         )
 
         private const val HISTORY_LIMIT = 10

@@ -26,7 +26,8 @@ import java.util.Locale
  *
  *   - 只把虚拟 DNS（10.111.222.2/32）加进 VPN 路由，其它流量不经过 TUN；
  *   - 默认 per-app 模式只放行目标游戏，其余 App 完全不受影响；
- *     找不到目标游戏时退化为全机 DNS 模式（addDisallowedApplication 排除自身，避免回环）；
+ *     用户可在设置里切换「全机 DNS 模式」（addDisallowedApplication 排除自身，避免回环），
+ *     找不到目标游戏时也会自动退化为全机 DNS 模式；
  *   - DnsProxy 读取 TUN 中的 DNS 查询，规则内域名返回推荐 IP，其余转发底层网络 DNS；
  *   - 前台服务常驻通知（含「停止」动作），状态写入 companion.state 供 VpnController 读取。
  */
@@ -52,9 +53,10 @@ class AccelVpnService : VpnService() {
                     return START_STICKY
                 }
                 val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                // intent 为 null（系统重建 / 始终开启 VPN）时沿用上次配置
+                // intent 为 null（系统重建 / 始终开启 VPN）时沿用上次配置；
+                // 用户偏好全机 DNS 模式时按偏好走全机模式。
                 val perApp = intent?.getBooleanExtra(EXTRA_PER_APP, true)
-                    ?: prefs.getBoolean(PREF_PER_APP, false)
+                    ?: !isFullDevicePreferred(this)
                 val target = intent?.getStringExtra(EXTRA_TARGET_PACKAGE)
                     ?: prefs.getString(PREF_TARGET_PACKAGE, null)
                 startForegroundCompat(buildNotification("正在启动加速…"))
@@ -132,6 +134,7 @@ class AccelVpnService : VpnService() {
             perApp = usePerApp,
             startedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()),
             message = if (usePerApp) "已接管 $targetPackage 的 DNS 查询" else "全机 DNS 模式（已排除本应用）",
+            fullDevice = isFullDevicePreferred(this),
         )
         updateNotification()
     }
@@ -159,6 +162,7 @@ class AccelVpnService : VpnService() {
                 perApp = true,
                 startedAt = null,
                 message = reason,
+                fullDevice = isFullDevicePreferred(this),
             )
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -263,7 +267,19 @@ class AccelVpnService : VpnService() {
         private const val PREFS_NAME = "accel_vpn"
         private const val PREF_PER_APP = "per_app"
         private const val PREF_TARGET_PACKAGE = "target_package"
+        private const val PREF_FULL_DEVICE = "full_device_dns"
         private const val MTU = 1500
+
+        /** 用户是否选择「全机 DNS 模式」（接管全机 DNS，但排除本应用自身）。 */
+        fun isFullDevicePreferred(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(PREF_FULL_DEVICE, false)
+
+        /** 保存「全机 DNS 模式」偏好；下次启动加速时生效。 */
+        fun setFullDevicePreferred(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(PREF_FULL_DEVICE, enabled).apply()
+        }
 
         /** 底层网络取不到 DNS 时的兜底上游 */
         private val FALLBACK_UPSTREAMS = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8", "1.1.1.1")

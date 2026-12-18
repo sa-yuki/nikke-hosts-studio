@@ -528,12 +528,7 @@ func (e *Engine) doRestore(src string) error {
 
 // ---------- 一键清空 NIKKE hosts 配置 ----------
 
-// isNikkeHost 判断主机名是否属于本工具管理的 NIKKE 配置（与 hosts 页统计口径一致）。
-func isNikkeHost(host string) bool {
-	return strings.Contains(normDomain(host), "nikke")
-}
-
-// hostsHasNikkeLines 判断 hosts 文本里是否存在任何 NIKKE 相关记录行。
+// hostsHasNikkeLines 判断 hosts 文本里是否存在任何本工具管理的记录行（NIKKE 游戏与官方论坛域名）。
 func hostsHasNikkeLines(text string) bool {
 	for _, line := range splitHostsLines(text) {
 		rec := ParseHostsLine(line)

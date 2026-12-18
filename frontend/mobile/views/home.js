@@ -11,10 +11,10 @@ function heroHTML(ctx) {
   const targetNote = vpn.perApp === false ? '全机 DNS 模式（已排除本应用）' : '仅作用于目标游戏';
 
   let sub;
-  if (running) sub = `已接管 ${domainCount} 个 NIKKE 域名 · ${targetNote}`;
+  if (running) sub = `已接管 ${domainCount} 个加速域名 · ${targetNote}`;
   else if (vpn.available === false) sub = 'VPN 加速服务尚未接入，暂时无法开启';
   else if (hasRules) sub = `已有 ${domainCount} 个域名的规则就绪，点击即可开启加速`;
-  else if (hasEntries) sub = '推荐节点已就绪，启用后仅接管游戏的 DNS 解析';
+  else if (hasEntries) sub = '推荐节点已就绪，启用后仅接管规则内域名的 DNS 解析';
   else sub = '先检测当前网络，生成推荐节点后再启用加速';
 
   const stateText = running ? '运行中' : (vpn.available === false ? '服务未接入' : '未开启');
@@ -126,7 +126,7 @@ function stepsCardHTML() {
   const steps = [
     ['target', '检测当前网络', '并行查询 DNS 与 DoH，校验证书、延迟与下载吞吐'],
     ['list', '核对推荐节点', '按服务器查看每个域名选中的解析地址'],
-    ['shield', '启用本地加速', '只接管目标游戏的 DNS 解析，可随时停止'],
+    ['shield', '启用本地加速', '只接管规则内域名的 DNS 解析，可随时停止'],
   ];
   return `<section class="m-card m-steps">
     <div class="m-card-title">三步开始加速</div>

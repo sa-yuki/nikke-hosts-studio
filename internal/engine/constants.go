@@ -40,7 +40,7 @@ var IPModeShort = map[string]string{"auto": "自动", "ipv4": "仅 IPv4", "ipv6"
 // 内置公共 DNS（UDP 53），国内优先，海外补足；查询时全部并行。
 var IPv4DNSServers = []string{
 	"223.5.5.5", "223.6.6.6", // AliDNS
-	"119.29.29.29", // DNSPod / 腾讯
+	"119.29.29.29",                       // DNSPod / 腾讯
 	"114.114.114.114", "114.114.115.115", // 114DNS
 	"180.76.76.76", "1.2.4.8", "210.2.4.8", // 百度 / CNNIC
 	"8.8.8.8", "8.8.4.4", // Google
@@ -54,7 +54,7 @@ var IPv4DNSServers = []string{
 	"45.90.28.0", "45.90.30.0", // NextDNS anycast
 	"101.101.101.101", "101.102.103.104", // Quad101
 	"77.88.8.8", "77.88.8.1", // Yandex DNS
-	"74.82.42.42", // Hurricane Electric
+	"74.82.42.42",            // Hurricane Electric
 	"64.6.64.6", "64.6.65.6", // Verisign Public DNS
 	"185.228.168.9", "185.228.169.9", // CleanBrowsing Security
 	"8.26.56.26", "8.20.247.20", // Comodo Secure DNS
@@ -76,7 +76,7 @@ var IPv6DNSServers = []string{
 	"2001:de4::101", "2001:de4::102", // Quad101
 	"2001:67c:28a4::", "2a01:3a0:53:53::", // UncensoredDNS anycast / unicast
 	"2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff", // Yandex DNS
-	"2001:470:20::2", // Hurricane Electric
+	"2001:470:20::2",                     // Hurricane Electric
 	"2620:74:1b::1:1", "2620:74:1c::2:2", // Verisign Public DNS
 	"2a0d:2a00:1::2", "2a0d:2a00:2::2", // CleanBrowsing Security
 }
@@ -95,9 +95,10 @@ var IPv6EgressProbes = []string{
 	"2001:4860:4860::8888", // Google DNS
 }
 
-// 域名分组：core 为各服共用的核心域名，其余为区服网关。
+// 域名分组：core 为各服共用的核心域名，forum 为 NIKKE 官方论坛（blablalink）相关域名，其余为区服网关。
 const (
 	DomainGroupCore   = "core"
+	DomainGroupForum  = "forum"
 	DomainGroupGlobal = "global"
 	DomainGroupJP     = "jp"
 	DomainGroupUS     = "us"
@@ -106,7 +107,7 @@ const (
 	DomainGroupHMT    = "hmt"
 )
 
-// Domain 是一个游戏域名及其用途、所属分组、是否做下载测速。
+// Domain 是一个游戏 / 官方论坛域名及其用途、所属分组、是否做下载测速。
 type Domain struct {
 	Domain  string `json:"domain"`
 	Role    string `json:"role"`
@@ -132,6 +133,16 @@ var Domains = []Domain{
 	{"sea-match.nikke-kr.com", "东南亚网关", DomainGroupSEA, false},
 	{"hmt-lobby.nikke-kr.com", "港澳台网关", DomainGroupHMT, false},
 	{"hmt-match.nikke-kr.com", "港澳台网关", DomainGroupHMT, false},
+	// NIKKE 官方论坛（https://www.blablalink.com）页面、接口与静态资源域名。
+	{"www.blablalink.com", "论坛主站", DomainGroupForum, false},
+	{"api.blablalink.com", "论坛 API", DomainGroupForum, false},
+	{"sg-cdn.blablalink.com", "论坛图片", DomainGroupForum, false},
+	{"sg-tools-cdn.blablalink.com", "论坛静态", DomainGroupForum, false},
+	{"sg-lipcommunity.playerinfinite.com", "社区头像", DomainGroupForum, false},
+	{"sg-lipcommunity-cdn.levelinfinite.com", "社区图片", DomainGroupForum, false},
+	{"sg-community.playerinfinite.com", "社区内容", DomainGroupForum, false},
+	{"sg-gpts.playerinfinite.com", "社区字体", DomainGroupForum, false},
+	{"common-web.intlgame.com", "登录 SDK", DomainGroupForum, false},
 }
 
 // Seeds 内置历史 IPv4 候选。
@@ -146,8 +157,21 @@ var Seeds = func() map[string][]string {
 		"jp-match.nikke-kr.com": {"43.174.250.69", "43.174.196.205", "43.152.43.101"},
 		"us-lobby.nikke-kr.com": {"43.174.196.205", "43.152.186.225", "43.174.250.69"},
 		"us-match.nikke-kr.com": {"43.174.196.205", "43.152.186.225", "43.174.250.69"},
+		// NIKKE 官方论坛（blablalink）相关域名：EdgeOne 边缘 / 源站实测可用地址（2026-12-18 验证）。
+		"www.blablalink.com":                    {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"api.blablalink.com":                    {"101.32.174.59"},
+		"sg-cdn.blablalink.com":                 {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"sg-tools-cdn.blablalink.com":           {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"sg-lipcommunity.playerinfinite.com":    {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"sg-lipcommunity-cdn.levelinfinite.com": {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"sg-community.playerinfinite.com":       {"150.109.28.70"},
+		"sg-gpts.playerinfinite.com":            {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
+		"common-web.intlgame.com":               {"43.174.127.245", "43.168.147.110", "43.168.152.146", "43.168.156.73"},
 	}
 	for _, d := range Domains {
+		if d.Group == DomainGroupForum {
+			continue // 论坛域名使用各自实测的 EdgeOne / 源站地址，不追加游戏边缘 IP
+		}
 		seed[d.Domain] = append(seed[d.Domain], "43.174.250.69")
 	}
 	return seed
@@ -257,4 +281,14 @@ var DefaultTargets = []DefaultTarget{
 	{"us-match.nikke-kr.com", "43.174.196.205"},
 	{"us-lobby.nikke-kr.com", "43.174.196.205"},
 	{"cos-dev.nikke-kr.com", "43.174.196.205"},
+	// NIKKE 官方论坛（blablalink）相关域名（2026-12-18 验证可用）。
+	{"www.blablalink.com", "43.174.32.193"},
+	{"api.blablalink.com", "101.32.174.59"},
+	{"sg-cdn.blablalink.com", "43.174.32.193"},
+	{"sg-tools-cdn.blablalink.com", "43.174.32.193"},
+	{"sg-lipcommunity.playerinfinite.com", "43.174.32.193"},
+	{"sg-lipcommunity-cdn.levelinfinite.com", "43.174.32.193"},
+	{"sg-community.playerinfinite.com", "150.109.28.70"},
+	{"sg-gpts.playerinfinite.com", "43.174.32.193"},
+	{"common-web.intlgame.com", "43.174.127.245"},
 }

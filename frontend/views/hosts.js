@@ -38,19 +38,19 @@ export function renderView(state) {
 
   const rawHtml = (st.rawHostsLines || []).length
     ? `<div class="raw-box">${st.rawHostsLines.map((l, i) => `<div class="raw-line"><span class="raw-no">${i + 1}</span><span>${esc(l)}</span></div>`).join('')}</div>`
-    : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的 NIKKE 记录。</p></div>`;
+    : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE / 官方论坛记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的记录。</p></div>`;
 
   const tone = !cur.length ? 'warn' : (diffCount ? 'warn' : (st.entries?.length ? 'ok' : 'info'));
   const running = state.action?.page === 'hosts' && state.action?.status === 'running';
   const lead = leadHTML({
     tone, icon: 'server',
-    title: cur.length ? 'hosts 生效中' : 'hosts 尚未配置 NIKKE 记录',
+    title: cur.length ? 'hosts 生效中' : 'hosts 尚未配置 NIKKE / 官方论坛记录',
     sub: `hosts 位置：<span class="mono">${esc(st.paths.hosts)}</span>`,
     meta: `${leadStatHTML(cur.length, '生效记录')}${leadStatHTML(v4, 'IPv4 记录')}${leadStatHTML(v6, 'IPv6 记录')}
       <span class="badge ${tone === 'info' ? 'info' : tone}">${esc(summary)}</span>`,
     actions: `<button class="btn btn-ghost" data-action="refresh" ${running ? 'disabled' : ''}>${ico('refresh', 14)} 刷新</button>
       <button class="btn btn-ghost" data-action="nav" data-page="recommend">${ico('list', 14)} 查看推荐清单</button>
-      <button class="btn btn-ghost btn-danger-soft" data-action="clear-hosts" ${!cur.length || running ? 'disabled' : ''} title="${cur.length ? '删除 hosts 中所有通过本工具写入的 NIKKE 记录（清空前自动备份）' : 'hosts 中没有 NIKKE 记录'}">${ico('trash', 14)} 一键清空</button>`,
+      <button class="btn btn-ghost btn-danger-soft" data-action="clear-hosts" ${!cur.length || running ? 'disabled' : ''} title="${cur.length ? '删除 hosts 中所有通过本工具写入的 NIKKE 与官方论坛记录（清空前自动备份）' : 'hosts 中没有可清空的记录'}">${ico('trash', 14)} 一键清空</button>`,
   });
   const hasAction = state.action?.page === 'hosts';
 
@@ -59,11 +59,11 @@ export function renderView(state) {
     ${hasAction && cur.length ? actionCardHTML(state) : ''}
     <div class="page-body hosts-body">
       <section class="card card-pad fill-card hosts-records">
-        ${cardHeadHTML({ icon: 'server', title: 'NIKKE 生效记录', sub: '仅统计包含 nikke 且地址可用的行，按服务器归组' })}
-        ${cur.length ? `<div class="srv-list scroll-pane">${groupedHosts}</div>` : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有 NIKKE 记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的记录。</p><button class="btn btn-primary btn-sm" data-action="nav" data-page="config">${ico('target', 14)} 去检测</button></div>`}
+        ${cardHeadHTML({ icon: 'server', title: 'NIKKE / 官方论坛生效记录', sub: '仅统计本工具管理的域名（NIKKE 游戏与官方论坛）且地址可用的行，按服务器归组' })}
+        ${cur.length ? `<div class="srv-list scroll-pane">${groupedHosts}</div>` : `<div class="empty"><div class="empty-ico">${ico('server', 24)}</div><b>hosts 里还没有记录</b><p>运行一次检测并写入推荐清单后，这里会列出所有生效中的记录。</p><button class="btn btn-primary btn-sm" data-action="nav" data-page="config">${ico('target', 14)} 去检测</button></div>`}
       </section>
       <section class="card card-pad fill-card hosts-raw">
-        ${cardHeadHTML({ icon: 'terminal', title: 'hosts 原始行', sub: '包含 nikke 字样的原始文本行（仅展示）' })}
+        ${cardHeadHTML({ icon: 'terminal', title: 'hosts 原始行', sub: '包含 NIKKE 或官方论坛域名的原始文本行（仅展示）' })}
         ${rawHtml}
       </section>
     </div>

@@ -4,7 +4,7 @@ export const NAV = [
   { id: 'scan', label: '检测台', sub: '扫描节点并生成推荐', icon: 'target', kicker: 'SCAN CONSOLE', title: '检测台', desc: '解析候选节点 · 校验 TLS 证书 · 实测延迟与下载吞吐' },
   { id: 'config', label: '检测设置', sub: '写入模式 · 深度 · 域名', icon: 'sliders', kicker: 'SCAN CONFIG', title: '检测设置', desc: '配置 IP 写入模式、检测深度与要探测的域名' },
   { id: 'recommend', label: '推荐清单', sub: '核对并写入 hosts', icon: 'list', kicker: 'RECOMMENDATIONS', title: '推荐清单', desc: '核对上次检测结果，一键写入系统 hosts' },
-  { id: 'hosts', label: '当前 hosts', sub: '查看生效中的记录', icon: 'server', kicker: 'LIVE HOSTS', title: '当前 hosts', desc: 'hosts 文件中所有 NIKKE 相关记录与原始行' },
+  { id: 'hosts', label: '当前 hosts', sub: '查看生效中的记录', icon: 'server', kicker: 'LIVE HOSTS', title: '当前 hosts', desc: 'hosts 文件中所有 NIKKE 与官方论坛相关记录与原始行' },
   { id: 'backups', label: '备份恢复', sub: '回滚到修改前', icon: 'archive', kicker: 'BACKUP & RESTORE', title: '备份与恢复', desc: '每次写入前自动备份，可随时恢复整个 hosts' },
   { id: 'defaults', label: '地址体检', sub: '检查默认与现有记录', icon: 'pulse', kicker: 'HEALTH CHECK', title: '默认地址体检', desc: '不依赖游戏日志，逐条检查延迟、证书与下载速度' },
   { id: 'settings', label: '高级设置', sub: 'IPv6 · 测速 · 诊断', icon: 'gear', kicker: 'ADVANCED', title: '高级设置', desc: 'IPv6 候选、cloud 测速路径、DNS 诊断与本地文件' },
@@ -23,6 +23,7 @@ export const CORE_DOMAINS = ['nikke-jp.com', 'nikke-kr.com', 'nikke-en.com', 'cl
 
 export const DOMAIN_GROUPS = [
   { id: 'core', label: '核心', sub: '主域名 · 资源下载' },
+  { id: 'forum', label: '官方论坛', sub: 'blablalink 社区' },
   { id: 'global', label: '国际服', sub: 'global 网关' },
   { id: 'jp', label: '日服', sub: 'jp 网关' },
   { id: 'us', label: '北美服', sub: 'us 网关' },
@@ -33,6 +34,8 @@ export const DOMAIN_GROUPS = [
 
 const GROUP_BY_ROLE = {
   '主域名': 'core', '资源下载': 'core',
+  '论坛主站': 'forum', '论坛 API': 'forum', '论坛图片': 'forum', '论坛静态': 'forum',
+  '社区头像': 'forum', '社区图片': 'forum', '社区内容': 'forum', '社区字体': 'forum', '登录 SDK': 'forum',
   '国际服网关': 'global', '日服网关': 'jp', '北美网关': 'us',
   '韩服网关': 'kr', '东南亚网关': 'sea', '港澳台网关': 'hmt',
 };
@@ -44,7 +47,7 @@ export function domainGroupId(d) {
   return m ? m[1] : 'core';
 }
 
-// 把引擎返回的域名列表按区服分组，只保留有域名的分组
+// 把引擎返回的域名列表按分组（核心 / 官方论坛 / 各区服）归组，只保留有域名的分组
 export function groupedDomains(domains) {
   const map = new Map(DOMAIN_GROUPS.map((g) => [g.id, { ...g, domains: [] }]));
   for (const d of domains || []) {

@@ -199,6 +199,20 @@ test('本地方法错误（如 VPN 未接入）原样 reject', async () => {
   await assert.rejects(() => api.startAccel([]), /VPN 加速服务尚未接入/);
 });
 
+test('setDnsMode 走 SetDnsMode 本地方法并携带 fullDevice', async () => {
+  reset();
+  respondFor('SetDnsMode', (json, send) => send({ ok: true, fullDevice: true }));
+  const res = await api.setDnsMode(true);
+  assert.equal(calls[0].method, 'SetDnsMode');
+  assert.deepEqual(JSON.parse(calls[0].reqJson), { fullDevice: true });
+  assert.equal(res.fullDevice, true);
+
+  reset();
+  respondFor('SetDnsMode', (json, send) => send({ ok: true, fullDevice: false }));
+  await api.setDnsMode(0);
+  assert.deepEqual(JSON.parse(calls[0].reqJson), { fullDevice: false });
+});
+
 test('保留 invoke 扩展入口（供移动端本地方法使用）', async () => {
   reset();
   respondFor('GetMobileState', (json, send) => send({ vpn: null }));

@@ -19,18 +19,34 @@ const DOMAINS = [
   ['sea-match.nikke-kr.com', '东南亚网关', 'sea', false],
   ['hmt-lobby.nikke-kr.com', '港澳台网关', 'hmt', false],
   ['hmt-match.nikke-kr.com', '港澳台网关', 'hmt', false],
+  ['www.blablalink.com', '论坛主站', 'forum', false],
+  ['api.blablalink.com', '论坛 API', 'forum', false],
+  ['sg-cdn.blablalink.com', '论坛图片', 'forum', false],
+  ['sg-tools-cdn.blablalink.com', '论坛静态', 'forum', false],
+  ['sg-lipcommunity.playerinfinite.com', '社区头像', 'forum', false],
+  ['sg-lipcommunity-cdn.levelinfinite.com', '社区图片', 'forum', false],
+  ['sg-community.playerinfinite.com', '社区内容', 'forum', false],
+  ['sg-gpts.playerinfinite.com', '社区字体', 'forum', false],
+  ['common-web.intlgame.com', '登录 SDK', 'forum', false],
 ].map(([domain, role, group, needSpeed]) => ({ domain, role, group, needSpeed }));
+
+// 与后端 isNikkeHost 口径一致：NIKKE 游戏域名 + 官方论坛相关域名。
+const MANAGED_RE = /nikke|blablalink|playerinfinite|levelinfinite|intlgame/i;
 
 const BASE = 'C:\\Tools\\nikke-hosts-studio';
 
 function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rng(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
 
-const V4_POOL = ['43.174.12.42', '43.132.85.192', '43.174.75.53', '175.99.198.179', '43.152.182.96', '108.156.144.16', '18.65.214.31', '18.155.202.10', '18.65.216.36', '43.174.250.69', '43.174.196.205', '43.152.186.225'];
+const V4_POOL = ['43.174.12.42', '43.132.85.192', '43.174.75.53', '175.99.198.179', '43.152.182.96', '108.156.144.16', '18.65.214.31', '18.155.202.10', '18.65.216.36', '43.174.250.69', '43.174.196.205', '43.152.186.225', '43.174.32.193', '43.174.52.35', '43.174.127.245', '101.32.174.59', '150.109.28.70'];
 const V6_POOL = ['240d:c010:81:2:2c00::3c', '240d:c010:81:2:2c00::59', '2600:9000:20ef:fc00:b:7be6:e1c0:93a1', '2600:9000:20ea:3c00:1b:ef38:3680:21', '240d:c010:15c:1::158'];
 
 function preferredIP(domain) {
   if (domain === 'cloud.nikke-kr.com') return '13.249.231.3';
+  if (domain === 'api.blablalink.com') return '101.32.174.59';
+  if (domain === 'sg-community.playerinfinite.com') return '150.109.28.70';
+  if (domain === 'common-web.intlgame.com') return '43.174.127.245';
+  if (/\.(blablalink|playerinfinite|levelinfinite)\.com$/.test(domain)) return '43.174.32.193';
   if (domain === 'cos-dev.nikke-kr.com' || domain.startsWith('us-')) return '43.174.196.205';
   if (domain.startsWith('hmt-')) return '240d:c010:81:2:2c00::3c';
   if (/^(jp|kr|global|sea)-/.test(domain)) return '43.174.250.69';
@@ -213,6 +229,8 @@ const demo = {
     { domain: 'sea-match.nikke-kr.com', ip: '43.174.250.69', family: 4 },
     { domain: 'hmt-lobby.nikke-kr.com', ip: '43.174.250.69', family: 4 },
     { domain: 'hmt-match.nikke-kr.com', ip: '240d:c010:81:2:2c00::3c', family: 6 },
+    { domain: 'www.blablalink.com', ip: '43.174.32.193', family: 4 },
+    { domain: 'api.blablalink.com', ip: '101.32.174.59', family: 4 },
   ],
   rawHostsLines: [
     '43.174.12.42   nikke-jp.com # UHE',
@@ -226,6 +244,8 @@ const demo = {
     '43.174.250.69  sea-lobby.nikke-kr.com sea-match.nikke-kr.com',
     '43.174.250.69  hmt-lobby.nikke-kr.com',
     '240d:c010:81:2:2c00::3c hmt-match.nikke-kr.com',
+    '43.174.32.193  www.blablalink.com',
+    '101.32.174.59  api.blablalink.com',
   ],
   backups: [
     { name: 'hosts-20261215-114203-004512.bak', path: BASE + '\\backup\\hosts-20261215-114203-004512.bak', time: '2026-12-15 11:42', size: 2841, modTime: 1797306120 },
@@ -327,6 +347,7 @@ const demoMobile = {
   available: true,
   targetPackage: 'com.proximabeta.nikke',
   perApp: true,
+  fullDevice: false,
   startedAt: null,
   rules: null,
   history: [],
@@ -385,6 +406,7 @@ function mobileStateJson() {
       available: demoMobile.available,
       targetPackage: demoMobile.targetPackage,
       perApp: demoMobile.perApp,
+      fullDevice: demoMobile.fullDevice,
       startedAt: demoMobile.startedAt,
       message: demoMobile.message || '',
     },
@@ -490,8 +512,9 @@ async function demoScan(req) {
       if (demo.cancelled) throw new Error('检测已取消');
       const res = buildResult(d.domain, d.role, d.needSpeed, mode, speed, 7);
       const familyLabel = d.domain === 'cloud.nikke-kr.com' ? 'CloudFront' : 'EdgeOne';
+      const edgeOne = !['api.blablalink.com', 'sg-community.playerinfinite.com'].includes(d.domain);
       if (res.dynamicV6) recLog(`      动态发现 ${res.dynamicV6} 条 ${familyLabel} IPv6（已过证书校验）`);
-      else if (d.role !== '主域名') recLog('      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测');
+      else if (edgeOne && d.role !== '主域名') recLog('      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测');
       if (res.dynamicV4) recLog(`      动态发现 ${res.dynamicV4} 条 AWS CloudFront IPv4（已过证书校验）`);
       for (const row of res.rows) {
         const mark = row.sources.includes('hosts') ? ' ← hosts' : (row.sources.includes('dynamic_v6') ? ' ← 动态发现' : '');
@@ -582,7 +605,7 @@ function parseBackupText(text) {
     if (!isV4 && !isV6) continue;
     for (const host of m[4].trim().split(/\s+/)) {
       const domain = host.toLowerCase().replace(/\.$/, '');
-      if (domain.includes('nikke')) records.push({ domain, ip, family: isV6 ? 6 : 4 });
+      if (MANAGED_RE.test(domain)) records.push({ domain, ip, family: isV6 ? 6 : 4 });
     }
   }
   return { lines, records };
@@ -682,7 +705,7 @@ export function createDemoApi() {
       const text = b.content || DEMO_BACKUP_HOSTS[name] || buildHostsText(demo.rawHostsLines);
       const parsed = parseBackupText(text);
       demo.current = parsed.records;
-      demo.rawHostsLines = parsed.lines.filter((l) => /nikke/i.test(l));
+      demo.rawHostsLines = parsed.lines.filter((l) => MANAGED_RE.test(l));
       const log = [`=== ${new Date().toLocaleString('zh-CN')} ===`, `已恢复: ${BASE}\\backup\\${name}`, '已刷新 DNS 缓存'];
       demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1)];
       return { ok: true, cancelled: false, message: '已用该备份替换整个 hosts 文件，并刷新 DNS 缓存', log };
@@ -701,7 +724,7 @@ export function createDemoApi() {
       for (const r of removed) log.push(`  删 ${r.domain.padEnd(28)} ${r.ip}`);
       log.push('已刷新 DNS 缓存');
       demo.current = [];
-      demo.rawHostsLines = (demo.rawHostsLines || []).filter((l) => !/nikke/i.test(l));
+      demo.rawHostsLines = (demo.rawHostsLines || []).filter((l) => !MANAGED_RE.test(l));
       demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1, 6)];
       demo.backups = [{ name: bakName, path: '', time: new Date().toLocaleString('zh-CN'), size: snapshot.length, modTime: Date.now(), content: snapshot }, ...demo.backups];
       return { ok: true, cancelled: false, message: `已清空 ${removed.length} 条 NIKKE 配置并刷新 DNS 缓存`, log };
@@ -817,15 +840,30 @@ export function createDemoApi() {
       await sleep(420);
       const { set, id, ipCount } = saveMobileRules(entries, mode);
       demoMobile.running = true;
+      demoMobile.perApp = !demoMobile.fullDevice;
       demoMobile.startedAt = set.generatedAt;
       demoMobile.message = '';
       demoMobile.dnsLog = buildDnsLog(entries);
+      const targetLabel = demoMobile.perApp ? demoMobile.targetPackage : '全机 DNS 模式';
       demoMobile.log.push(
         `=== ${set.generatedAt} ===`,
         `启用加速：${set.rules.length} 个域名 / ${ipCount} 条地址（模式 ${set.mode}）（快照 ${id}）`,
-        `目标应用：${demoMobile.targetPackage}；状态：运行中`,
+        `目标应用：${targetLabel}；状态：运行中`,
       );
       return { ok: true, started: true, snapshotId: id, message: '加速已启用', state: mobileStateJson() };
+    },
+    setDnsMode: async (fullDevice) => {
+      await sleep(180);
+      demoMobile.fullDevice = !!fullDevice;
+      const label = demoMobile.fullDevice ? '全机 DNS 模式（已排除本应用）' : '仅目标游戏';
+      const runningNote = demoMobile.running ? '；当前加速运行中，需停止后重新启用生效' : '';
+      demoMobile.log.push(`=== ${stampOf(new Date())} ===`, `DNS 接管范围已切换为：${label}${runningNote}`);
+      return {
+        ok: true,
+        fullDevice: demoMobile.fullDevice,
+        message: `已切换为「${label}」` + (demoMobile.running ? '，重新启用加速后生效' : ''),
+        state: mobileStateJson(),
+      };
     },
     stopAccel: async () => {
       await sleep(220);

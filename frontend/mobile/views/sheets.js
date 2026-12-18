@@ -11,9 +11,9 @@ function accelSheet(state) {
   const doms = new Set(entries.map((e) => e.domain)).size;
   const servers = new Set(entries.map((e) => e.ip)).size;
   const mode = MODE_LABEL[state.st?.mode || state.scanReq.mode] || '自动';
-  const body = `<p class="m-sheet-lead">将用推荐清单中的 <b>${entries.length}</b> 条地址（集中在 <b>${servers}</b> 个服务器）加速 <b>${doms}</b> 个 NIKKE 域名：</p>
+  const body = `<p class="m-sheet-lead">将用推荐清单中的 <b>${entries.length}</b> 条地址（集中在 <b>${servers}</b> 个服务器）加速 <b>${doms}</b> 个域名：</p>
     ${serverPreviewHTML(entries)}
-    <div class="m-banner info">${ico('shield', 17)}<div><b>首次启用会弹出系统「VPN 连接请求」</b><span>请点「确定 / 允许」。启用后只接管目标游戏的 NIKKE 域名解析，其它应用与其它域名不受影响；建议先启用加速再启动游戏。</span></div></div>`;
+    <div class="m-banner info">${ico('shield', 17)}<div><b>首次启用会弹出系统「VPN 连接请求」</b><span>请点「确定 / 允许」。启用后只接管规则内域名的解析（NIKKE 游戏与官方论坛），其它域名不受影响；建议先启用加速再启动游戏。</span></div></div>`;
   const foot = `<button class="m-btn m-btn-grad m-btn-lg m-btn-block" data-action="accel-confirm">${ico('shield', 17)} 确认启用加速</button>
     <button class="m-btn m-btn-ghost m-btn-block" data-action="rules-save-only">${ico('save', 16)} 仅保存规则，暂不启用</button>`;
   return sheetShellHTML({

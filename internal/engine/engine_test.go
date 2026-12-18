@@ -780,4 +780,96 @@ func TestIPv6DisabledWhenNoEgress(t *testing.T) {
 	}
 }
 
+func TestForumDomainsRegistered(t *testing.T) {
+	forum := []string{
+		"www.blablalink.com",
+		"api.blablalink.com",
+		"sg-cdn.blablalink.com",
+		"sg-tools-cdn.blablalink.com",
+		"sg-lipcommunity.playerinfinite.com",
+		"sg-lipcommunity-cdn.levelinfinite.com",
+		"sg-community.playerinfinite.com",
+		"sg-gpts.playerinfinite.com",
+		"common-web.intlgame.com",
+	}
+	seen := map[string]bool{}
+	for _, d := range Domains {
+		if seen[d.Domain] {
+			t.Errorf("duplicate domain %q", d.Domain)
+		}
+		seen[d.Domain] = true
+		if !IsValidDomain(d.Domain) {
+			t.Errorf("invalid domain %q", d.Domain)
+		}
+		if len(Seeds[d.Domain]) == 0 {
+			t.Errorf("domain %q has no seed", d.Domain)
+		}
+		for _, ip := range Seeds[d.Domain] {
+			if !IPIsUsable(ip) {
+				t.Errorf("seed %q for %s is not usable", ip, d.Domain)
+			}
+		}
+	}
+	for _, dt := range DefaultTargets {
+		if !seen[dt.Domain] {
+			t.Errorf("default target domain %q missing from Domains", dt.Domain)
+		}
+		if !IPIsUsable(dt.IP) {
+			t.Errorf("default target IP %q for %s is not usable", dt.IP, dt.Domain)
+		}
+	}
+	for _, host := range forum {
+		if !seen[host] {
+			t.Errorf("forum domain %q missing from Domains", host)
+		}
+		if !isNikkeHost(host) {
+			t.Errorf("isNikkeHost(%q) = false", host)
+		}
+	}
+	for _, host := range []string{"api.blablalink.com", "sg-community.playerinfinite.com"} {
+		if isEdgeOneDomain(host) {
+			t.Errorf("isEdgeOneDomain(%q) should be false", host)
+		}
+	}
+	if !isEdgeOneDomain("www.blablalink.com") {
+		t.Errorf("www.blablalink.com should use EdgeOne discovery")
+	}
+	if isNikkeHost("unrelated.example.com") {
+		t.Errorf("unrelated host should not be managed")
+	}
+}
+
+func TestForumHostsRecordsAndClear(t *testing.T) {
+	e, _, hosts := testEngine(t)
+	original := strings.Join([]string{
+		"43.174.32.193 www.blablalink.com",
+		"101.32.174.59 api.blablalink.com",
+		"43.174.12.42 nikke-jp.com",
+		"127.0.0.1 localhost",
+	}, "\r\n") + "\r\n"
+	if err := os.WriteFile(hosts, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recs := e.HostsRecords()
+	want := map[string]bool{"www.blablalink.com": true, "api.blablalink.com": true, "nikke-jp.com": true}
+	if len(recs) != len(want) {
+		t.Fatalf("HostsRecords = %+v", recs)
+	}
+	for _, r := range recs {
+		if !want[r.Domain] {
+			t.Errorf("unexpected record %+v", r)
+		}
+	}
+	if raw := e.HostsRawLines(); len(raw) != 3 {
+		t.Errorf("HostsRawLines = %v", raw)
+	}
+	if _, removed := e.clearHosts(); removed != 3 {
+		t.Errorf("clearHosts removed %d, want 3", removed)
+	}
+	raw, _ := os.ReadFile(hosts)
+	if got := strings.TrimSpace(string(raw)); got != "127.0.0.1 localhost" {
+		t.Errorf("hosts after clear = %q", got)
+	}
+}
+
 var _ = errors.New

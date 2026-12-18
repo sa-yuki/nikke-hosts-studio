@@ -136,6 +136,7 @@ function wrapMobileBridge() {
     rollbackRules: (id) => callMobile('RollbackRules', { id }),
     getDnsLog: () => callMobile('GetDnsLog', {}),
     openVpnSettings: () => callMobile('OpenVpnSettings', {}),
+    setDnsMode: (fullDevice) => callMobile('SetDnsMode', { fullDevice: !!fullDevice }),
     // 桌面专属方法：原样转发，由 mobile.Engine.Call 返回明确错误提示（后续由移动端本地方法接管）
     apply: (entries) => callMobile('Apply', entries ?? []),
     previewBackup: (name) => callMobile('PreviewBackup', { name }),

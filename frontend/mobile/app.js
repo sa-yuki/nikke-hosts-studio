@@ -244,6 +244,7 @@ const CLICK = {
   'test-dns': (s) => testDNS(s),
   'test-egress': (s) => testEgress(s),
   'open-vpn-settings': (s) => actions.openVpnSettings(s),
+  'dns-mode': (s, el) => actions.setDnsMode(s, el.dataset.full === '1'),
 
   copy: (s, el) => { if (el.dataset.text) copyText(el.dataset.text); },
   'copy-log': (s, el) => {

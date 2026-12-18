@@ -40,7 +40,8 @@ class AccelVpnController(
             }
         }
         val target = detectTargetPackage()
-        val perApp = target != null
+        val fullDevice = AccelVpnService.isFullDevicePreferred(appContext)
+        val perApp = !fullDevice && target != null
         AccelVpnService.clearLastError()
         val intent = Intent(appContext, AccelVpnService::class.java).apply {
             action = AccelVpnService.ACTION_START
@@ -65,7 +66,15 @@ class AccelVpnController(
         return AccelVpnService.state.copy(available = true)
     }
 
-    override fun state(): VpnState = AccelVpnService.state.copy(available = true)
+    override fun state(): VpnState = AccelVpnService.state.copy(
+        available = true,
+        fullDevice = AccelVpnService.isFullDevicePreferred(appContext),
+    )
+
+    override fun setFullDevice(fullDevice: Boolean): VpnState {
+        AccelVpnService.setFullDevicePreferred(appContext, fullDevice)
+        return state()
+    }
 
     override fun reload(): VpnState {
         AccelVpnService.reloadActiveRules()

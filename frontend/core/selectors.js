@@ -63,7 +63,7 @@ export function hostsStatus(st) {
   const cur = st.current || [];
   const rec = st.entries || [];
   if (!st.hostsExists) return { cls: 'warn', text: '找不到 hosts 文件' };
-  if (!cur.length) return { cls: 'warn', text: 'hosts 尚未配置 NIKKE 记录' };
+  if (!cur.length) return { cls: 'warn', text: 'hosts 尚未配置加速记录' };
   if (rec.length) {
     const cmp = recCompare(st);
     const diff = [...cmp.values()].filter((v) => v !== 'same').length;

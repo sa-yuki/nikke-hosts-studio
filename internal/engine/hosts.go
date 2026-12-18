@@ -206,7 +206,37 @@ type HostsEntry struct {
 	Family int    `json:"family"`
 }
 
-// hostsRecordsFromText 解析 hosts 文本中所有包含 nikke 的生效记录。
+// managedHosts 是本工具管理的全部域名（NIKKE 游戏域名 + 官方论坛相关域名），由 Domains 生成。
+var managedHosts = func() map[string]bool {
+	m := make(map[string]bool, len(Domains))
+	for _, d := range Domains {
+		m[d.Domain] = true
+	}
+	return m
+}()
+
+// isNikkeHost 判断主机名是否属于本工具管理的域名：
+// 包含 nikke 的游戏域名，或 Domains 中登记的 NIKKE 官方论坛（blablalink）相关域名。
+func isNikkeHost(host string) bool {
+	h := normDomain(host)
+	return strings.Contains(h, "nikke") || managedHosts[h]
+}
+
+// lineHasManagedHost 判断一行 hosts 记录是否包含本工具管理的域名。
+func lineHasManagedHost(line string) bool {
+	rec := ParseHostsLine(line)
+	if rec == nil {
+		return false
+	}
+	for _, h := range rec.Hosts {
+		if isNikkeHost(h) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostsRecordsFromText 解析 hosts 文本中所有本工具管理的生效记录。
 func hostsRecordsFromText(text string) []HostsEntry {
 	out := []HostsEntry{}
 	for _, line := range splitHostsLines(text) {
@@ -216,7 +246,7 @@ func hostsRecordsFromText(text string) []HostsEntry {
 		}
 		for _, h := range rec.Hosts {
 			domain := normDomain(h)
-			if strings.Contains(domain, "nikke") {
+			if isNikkeHost(domain) {
 				out = append(out, HostsEntry{Domain: domain, IP: rec.IP, Family: IPVersion(rec.IP)})
 			}
 		}
@@ -224,7 +254,7 @@ func hostsRecordsFromText(text string) []HostsEntry {
 	return out
 }
 
-// HostsRecords 读取 hosts 中所有包含 nikke 的生效记录。
+// HostsRecords 读取 hosts 中所有本工具管理的生效记录。
 func (e *Engine) HostsRecords() []HostsEntry {
 	text, _, err := ReadHostsFile(e.paths.Hosts)
 	if err != nil {
@@ -233,7 +263,7 @@ func (e *Engine) HostsRecords() []HostsEntry {
 	return hostsRecordsFromText(text)
 }
 
-// HostsRawLines 返回 hosts 中包含 nikke 的原始文本行。
+// HostsRawLines 返回 hosts 中包含本工具管理域名（或 nikke 字样）的原始文本行。
 func (e *Engine) HostsRawLines() []string {
 	out := []string{}
 	text, _, err := ReadHostsFile(e.paths.Hosts)
@@ -241,7 +271,7 @@ func (e *Engine) HostsRawLines() []string {
 		return out
 	}
 	for _, line := range splitHostsLines(text) {
-		if strings.Contains(strings.ToLower(line), "nikke") {
+		if strings.Contains(strings.ToLower(line), "nikke") || lineHasManagedHost(line) {
 			out = append(out, line)
 		}
 	}

@@ -22,6 +22,9 @@ function rootView(state) {
   const total = (st.domains || []).length;
   const sel = state.scanReq.domains.size;
   const baseDir = mobile?.paths?.base || st.paths?.base || '—';
+  const fullDevice = !!mobile?.vpn?.fullDevice;
+  const vpnAvailable = mobile?.vpn?.available !== false;
+  const modeStale = !!mobile?.vpn?.running && mobile.vpn.perApp !== !fullDevice;
   const themeBtn = (value, icon, label) => `<button class="m-theme-btn ${state.theme === value ? 'active' : ''}" data-action="theme" data-theme="${value}" aria-pressed="${state.theme === value ? 'true' : 'false'}">${ico(icon, 15)}<span>${esc(label)}</span></button>`;
 
   return `<div class="m-page m-settings-page">
@@ -40,6 +43,17 @@ function rootView(state) {
 
     <div class="m-sec-head"><b>系统</b></div>
     <div class="m-card m-set-list">
+      <div class="m-set-block">
+        <div class="m-set-block-head">
+          <span class="m-ico-box sky">${ico('globe', 18)}</span>
+          <span class="m-set-main"><b>DNS 接管范围</b><small>${fullDevice ? '全机 DNS 模式：浏览器等 App 也可命中论坛加速规则' : '仅目标游戏：其它 App 完全不受影响'}</small></span>
+        </div>
+        <div class="m-theme-seg" role="group" aria-label="DNS 接管范围">
+          <button class="m-theme-btn ${!fullDevice ? 'active' : ''}" data-action="dns-mode" data-full="0" ${!vpnAvailable ? 'disabled' : ''} aria-pressed="${!fullDevice ? 'true' : 'false'}">${ico('smartphone', 15)}<span>仅目标游戏</span></button>
+          <button class="m-theme-btn ${fullDevice ? 'active' : ''}" data-action="dns-mode" data-full="1" ${!vpnAvailable ? 'disabled' : ''} aria-pressed="${fullDevice ? 'true' : 'false'}">${ico('globe', 15)}<span>全机 DNS</span></button>
+        </div>
+        <p class="m-block-desc">${ico('info', 14)} 全机模式只改写规则内域名（NIKKE 与官方论坛）的解析，其它域名照常转发系统 DNS；切换后需重新启用加速生效。${modeStale ? '<b>当前运行中的加速仍在使用旧范围，请先停止再重新启用。</b>' : ''}</p>
+      </div>
       ${rowHTML({ icon: 'shield', tone: 'sky', title: '系统 VPN 设置', sub: '始终开启 VPN、私人 DNS 等系统选项', action: 'open-vpn-settings' })}
       <div class="m-set-block">
         <div class="m-set-block-head">
@@ -148,7 +162,7 @@ function configView(state) {
       <p class="m-block-desc">${ico('layers', 14)} 流程：收集候选 → 筛选连接 → 比较下载 → 生成推荐清单；下载测速只针对下载类域名。</p>
     </section>
 
-    <div class="m-sec-head"><b>检测域名</b><span>已选 ${selected.size}/${domains.length} · ${selectedRegions}/${regionGroups.length} 个区服</span></div>
+    <div class="m-sec-head"><b>检测域名</b><span>已选 ${selected.size}/${domains.length} · ${selectedRegions}/${regionGroups.length} 个分组</span></div>
     <div class="m-quick-row">
       <button class="m-chip-btn" data-action="select-all" ${scanning ? 'disabled' : ''}>全选</button>
       <button class="m-chip-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心 5 项</button>

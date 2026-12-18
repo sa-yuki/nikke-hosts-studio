@@ -120,7 +120,7 @@ test('加速首页：运行中 / 未开启 / 空状态 / 服务未接入', () =>
   const running = renderPage(baseState({ page: 'home' }));
   assertClean('home running', running);
   assert.match(running, /加速运行中/);
-  assert.match(running, /已接管 6 个 NIKKE 域名/);
+  assert.match(running, /已接管 6 个加速域名/);
   assert.match(running, /m-dns-row/);
   assert.match(running, /生效规则/);
 
@@ -214,8 +214,15 @@ test('设置页与四个子页', () => {
   assertClean('settings', root);
   assert.match(root, /检测设置/);
   assert.match(root, /系统 VPN 设置/);
+  assert.match(root, /DNS 接管范围/);
+  assert.match(root, /data-action="dns-mode" data-full="1"/);
   assert.match(root, /外观主题/);
   assert.match(root, /data-action="theme" data-theme="dark"/);
+
+  const fullDns = renderPage(baseState({ page: 'settings', mobile: { ...MOBILE, vpn: { ...MOBILE.vpn, fullDevice: true, perApp: true } } }));
+  assertClean('settings full dns', fullDns);
+  assert.match(fullDns, /全机 DNS 模式：浏览器等 App 也可命中论坛加速规则/);
+  assert.match(fullDns, /当前运行中的加速仍在使用旧范围/);
 
   const config = renderPage(baseState({ page: 'settings', subPage: 'config' }));
   assertClean('settings config', config);

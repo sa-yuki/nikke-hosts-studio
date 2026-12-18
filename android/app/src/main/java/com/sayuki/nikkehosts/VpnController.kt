@@ -8,6 +8,8 @@ data class VpnState(
     val perApp: Boolean = true,
     val startedAt: String? = null,
     val message: String = "",
+    /** 用户是否选择了「全机 DNS 模式」（接管全机 DNS，排除本应用自身）；下次启用加速时生效。 */
+    val fullDevice: Boolean = false,
 )
 
 /**
@@ -30,4 +32,7 @@ interface VpnController {
 
     /** 规则变更后的热加载；未运行时无需动作。 */
     fun reload(): VpnState = state()
+
+    /** 切换 DNS 接管范围：fullDevice=true 为全机 DNS 模式，false 为仅目标游戏；下次启动加速生效。 */
+    fun setFullDevice(fullDevice: Boolean): VpnState = state()
 }

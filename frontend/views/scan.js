@@ -191,7 +191,7 @@ export function renderView(state) {
     : `<button class="btn btn-lg btn-on-anchor" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} 开始检测</button>`;
 
   const meta = `
-    <span class="lead-chip">${ico('globe', 13)} ${domains.length} 个游戏域名</span>
+    <span class="lead-chip">${ico('globe', 13)} ${domains.length} 个加速域名</span>
     <span class="lead-chip">${ico('shield', 13)} 证书链 · 域名 · 有效期</span>
     <span class="lead-chip">${ico('zap', 13)} 真实补包分片测速</span>
     <span class="lead-chip">${ico('layers', 13)} ${v6On ? 'IPv4 / IPv6 双栈' : 'IPv4 · IPv6 已禁用'}</span>

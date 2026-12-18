@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+// edgeOneExcludedDomains 是不经 EdgeOne CDN 的域名（腾讯云 CLB / 自建源站），
+// 这些域名跳过 EdgeOne IPv6 动态发现，避免对无关边缘地址做无效的 TLS 探测。
+var edgeOneExcludedDomains = map[string]bool{
+	"api.blablalink.com":              true,
+	"sg-community.playerinfinite.com": true,
+}
+
+// isEdgeOneDomain 判断域名是否可能由 EdgeOne 边缘节点提供（需要动态 IPv6 发现）。
+func isEdgeOneDomain(domain string) bool {
+	return !edgeOneExcludedDomains[normDomain(domain)]
+}
+
 // parallelFor 并发执行 fn(0..n-1)，最多 workers 个同时运行。
 func parallelFor(n, workers int, fn func(i int)) {
 	if n <= 0 {

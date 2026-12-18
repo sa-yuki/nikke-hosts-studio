@@ -1,9 +1,9 @@
-// 视图：检测设置（写入模式 / 检测深度 / 按区服勾选域名）。
+// 视图：检测设置（写入模式 / 检测深度 / 按分组勾选域名）。
 import { ico, esc, fmtKbps } from '../core/dom.js';
 import { MODE_LABEL, MODE_DESC, groupedDomains } from '../core/constants.js';
 import { leadHTML, cardHeadHTML, actionCardHTML, loadingCard } from '../core/ui/components.js';
 
-// 单个区服分组：分组头（全选/半选）+ 域名 chips
+// 单个分组：分组头（全选/半选）+ 域名 chips
 function groupHTML(g, selected, scanning) {
   const total = g.domains.length;
   const count = g.domains.filter((d) => selected.has(d.domain)).length;
@@ -107,16 +107,16 @@ export function renderView(state) {
 
   const deckDomains = `<section class="card card-pad fill-card deck-domains">
     ${cardHeadHTML({
-      icon: 'globe', title: '检测域名', sub: '按区服勾选要探测的域名',
+      icon: 'globe', title: '检测域名', sub: '按分组勾选要探测的域名',
       actions: `<div class="chips-actions">
         <button class="link-btn" data-action="select-all" ${scanning ? 'disabled' : ''}>全选</button>
         <button class="link-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心 5 项</button>
         <button class="link-btn" data-action="select-none" ${scanning ? 'disabled' : ''}>清空</button>
       </div>`,
     })}
-    <div class="deck-label domain-label">按区服勾选 <small>已选 ${selectedRegions}/${regionGroups.length} 个区服 · 点击区服可整组选中或取消</small></div>
+    <div class="deck-label domain-label">按分组勾选 <small>已选 ${selectedRegions}/${regionGroups.length} 个分组 · 点击分组可整组选中或取消</small></div>
     <div class="domain-groups">${groupsHtml}</div>
-    <div class="deck-hint">${ico('info', 13)} 勾选区服会同步选中该区服全部网关域名，也可单独勾选任意域名</div>
+    <div class="deck-hint">${ico('info', 13)} 勾选分组会同步选中该分组全部域名（含官方论坛相关域名），也可单独勾选任意域名</div>
   </section>`;
 
   return `<div class="page config-page">

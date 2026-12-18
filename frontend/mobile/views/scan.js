@@ -43,7 +43,7 @@ function idleView(state) {
   const sel = state.scanReq.domains.size;
   const speed = state.scanReq.speed;
   const chips = [
-    ['globe', `${domains.length} 个游戏域名`],
+    ['globe', `${domains.length} 个加速域名`],
     ['shield', 'TLS 证书校验'],
     ['zap', '真实补包测速'],
     ['layers', v6On ? 'IPv4 / IPv6 双栈' : 'IPv4 · IPv6 已禁用'],
