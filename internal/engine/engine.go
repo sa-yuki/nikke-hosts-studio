@@ -26,19 +26,33 @@ type discEntry struct {
 	ips []string
 }
 
+type stabEntry struct {
+	at    time.Time
+	stats ProbeStats
+}
+
+// stabFlight 让同一 IP 的稳定性采样只执行一次，其余并发请求等待并复用结果。
+type stabFlight struct {
+	done  chan struct{}
+	stats ProbeStats
+}
+
 type engineCache struct {
 	mu sync.Mutex
 	// DNS
 	dnsAll   map[string][]string
 	doh      map[string][]string
+	sys      map[string][]string
 	dnsDead  map[string]bool
 	dohDead  map[string]bool
 	egress   *bool
 	egressAt time.Time
 	// 本地检测缓存
-	quick map[string]quickEntry
-	lat   map[string]quickEntry
-	cert  map[string]certEntry
+	quick      map[string]quickEntry
+	lat        map[string]quickEntry
+	cert       map[string]certEntry
+	stab       map[string]stabEntry
+	stabFlight map[string]*stabFlight
 	// 动态发现缓存
 	cfV6   map[string]discEntry
 	cfV4   map[string]discEntry
@@ -74,9 +88,10 @@ func New(paths Paths, emit func(event string, data any)) *Engine {
 		emit:    emit,
 		v6Seeds: map[string][]string{},
 		cache: &engineCache{
-			dnsAll: map[string][]string{}, doh: map[string][]string{},
+			dnsAll: map[string][]string{}, doh: map[string][]string{}, sys: map[string][]string{},
 			dnsDead: map[string]bool{}, dohDead: map[string]bool{},
 			quick: map[string]quickEntry{}, lat: map[string]quickEntry{}, cert: map[string]certEntry{},
+			stab: map[string]stabEntry{}, stabFlight: map[string]*stabFlight{},
 			cfV6: map[string]discEntry{}, cfV4: map[string]discEntry{}, eoV6: map[string]discEntry{},
 		},
 	}

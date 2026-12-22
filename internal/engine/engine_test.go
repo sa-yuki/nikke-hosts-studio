@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -869,6 +871,243 @@ func TestForumHostsRecordsAndClear(t *testing.T) {
 	raw, _ := os.ReadFile(hosts)
 	if got := strings.TrimSpace(string(raw)); got != "127.0.0.1 localhost" {
 		t.Errorf("hosts after clear = %q", got)
+	}
+}
+
+func TestGatewayDomainAndSiblingSeeds(t *testing.T) {
+	for _, d := range []string{
+		"global-match.nikke-kr.com", "jp-lobby.nikke-kr.com",
+		"us-match.nikke-kr.com", "hmt-lobby.nikke-kr.com",
+	} {
+		if !IsGatewayDomain(d) {
+			t.Errorf("%s should be a gateway domain", d)
+		}
+	}
+	for _, d := range []string{
+		"cloud.nikke-kr.com", "nikke-jp.com", "www.blablalink.com",
+		"global-lobby.nikke-kr.com.evil.com", "",
+	} {
+		if IsGatewayDomain(d) {
+			t.Errorf("%s should not be a gateway domain", d)
+		}
+	}
+	seeds := gatewaySeeds("global-match.nikke-kr.com")
+	for _, want := range []string{"43.152.43.101", "43.152.186.225", "43.174.250.69"} {
+		if !containsString(seeds, want) {
+			t.Errorf("sibling seeds missing %s: %v", want, seeds)
+		}
+	}
+	if got := gatewaySeeds("cloud.nikke-kr.com"); len(got) != 0 {
+		t.Errorf("non-gateway sibling seeds = %v", got)
+	}
+	sib := gatewaySiblingSeeds("global-match.nikke-kr.com")
+	if !containsString(sib, "43.152.43.101") || containsString(sib, "43.174.250.69") {
+		t.Errorf("global-match sibling extras = %v", sib)
+	}
+	if sibJP := gatewaySiblingSeeds("jp-match.nikke-kr.com"); containsString(sibJP, "43.152.43.101") || !containsString(sibJP, "43.152.186.225") {
+		t.Errorf("jp-match sibling extras = %v", sibJP)
+	}
+	e, _, _ := testEngine(t)
+	if got := e.gatewayV6Seeds("global-match.nikke-kr.com"); !containsString(got, "240d:c010:81:2:2c00::3c") {
+		t.Errorf("gateway v6 seeds missing builtin candidate: %v", got)
+	}
+	if got := e.gatewayV6Seeds("cloud.nikke-kr.com"); len(got) != 0 {
+		t.Errorf("non-gateway v6 sibling seeds = %v", got)
+	}
+}
+
+func TestCalcProbeStatsAndScore(t *testing.T) {
+	st := calcProbeStats([]int{180, 190, 200, 185, 195, 210, 188, 192, 205, 1200}, 1)
+	if st.Samples != 10 || st.Fails != 1 {
+		t.Fatalf("samples/fails = %+v", st)
+	}
+	if st.MinMS != 180 || st.MaxMS != 1200 || st.AvgMS != 295 {
+		t.Errorf("min/max/avg = %+v", st)
+	}
+	if st.P50MS != 192 || st.P95MS != 1200 || st.JitterMS != 1008 {
+		t.Errorf("p50/p95/jitter = %+v", st)
+	}
+	if st.Spikes != 1 {
+		t.Errorf("spikes = %d, want 1", st.Spikes)
+	}
+	if got, want := stabilityScore(st), 1200+1008+StabilitySpikeWeight+StabilityFailWeight; got != want {
+		t.Errorf("score = %d, want %d", got, want)
+	}
+	empty := calcProbeStats(nil, 10)
+	if empty.Samples != 0 || empty.Fails != 10 || stabilityScore(empty) < 1<<20 {
+		t.Errorf("empty stats = %+v score=%d", empty, stabilityScore(empty))
+	}
+	// 稳定样本不应产生重传尖峰
+	stable := calcProbeStats([]int{370, 372, 368, 375, 371}, 0)
+	if stable.Spikes != 0 || stable.JitterMS > 20 {
+		t.Errorf("stable stats = %+v", stable)
+	}
+}
+
+func TestRankStableRows(t *testing.T) {
+	i := func(v int) *int { return &v }
+	rows := []*CandidateRow{
+		{IP: "b", Family: 4, MS: i(370), Stats: &ProbeStats{Samples: 10, P95MS: 390, AvgMS: 372, JitterMS: 20}},
+		{IP: "c", Family: 4, MS: i(190), Stats: &ProbeStats{Samples: 10, P95MS: 220, AvgMS: 195, JitterMS: 30, Spikes: 2}},
+		{IP: "a", Family: 4, MS: i(200), Stats: &ProbeStats{Samples: 10, P95MS: 230, AvgMS: 202, JitterMS: 25}},
+		{IP: "d", Family: 4, MS: i(150), Stats: &ProbeStats{Samples: 10, P95MS: 180, AvgMS: 155, JitterMS: 20, Fails: 1}},
+		{IP: "e", Family: 4, MS: i(120), Stats: &ProbeStats{Samples: 0, Fails: 10}},
+	}
+	rankStableRows(rows)
+	want := []string{"a", "c", "b", "d", "e"}
+	got := make([]string, len(rows))
+	for idx, r := range rows {
+		got[idx] = r.IP
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("stable ranking = %v, want %v", got, want)
+	}
+	// 没有 Stats 的候选回退到最小延迟，不会 panic
+	fallback := []*CandidateRow{{IP: "x", MS: i(50)}, {IP: "y", MS: i(10)}}
+	rankStableRows(fallback)
+	if fallback[0].IP != "y" {
+		t.Errorf("fallback ranking = %s first", fallback[0].IP)
+	}
+}
+
+func TestStabilityProbeLocalListener(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	st := stabilityProbe("127.0.0.1", addr.Port, 3, 1, time.Second)
+	if st.Samples != 3 || st.Fails != 0 {
+		t.Fatalf("local probe stats = %+v", st)
+	}
+	if st.MinMS < 0 || st.P95MS < st.P50MS {
+		t.Errorf("local probe stats invalid: %+v", st)
+	}
+}
+
+func TestParallelForCtxStopsDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	ran := 0
+	start := time.Now()
+	parallelForCtx(ctx, 100, 4, func(i int) {
+		mu.Lock()
+		ran++
+		mu.Unlock()
+		if i == 0 {
+			cancel()
+		}
+		<-ctx.Done()
+	})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("parallelForCtx took %v after cancel", elapsed)
+	}
+	if ran > 4 {
+		t.Fatalf("parallelForCtx ran %d jobs after cancel, want <= workers(4)", ran)
+	}
+}
+
+// TestProbeContextCancelPromptly 验证取消检测时，挂起的 TLS 握手与下载会立即中止。
+func TestProbeContextCancelPromptly(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	stop := make(chan struct{})
+	defer close(stop)
+	// 只接受连接、不发送任何数据，模拟握手 / 响应卡住的慢节点。
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				<-stop
+				_ = c.Close()
+			}(c)
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	ip := addr.IP.String()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(80*time.Millisecond, cancel)
+
+	start := time.Now()
+	state, _ := strictTLSCheckContext(ctx, ip, "example.com", 5*time.Second)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("strictTLSCheckContext took %v after cancel, want <= 1s", elapsed)
+	}
+	if state != CertFail {
+		t.Errorf("strictTLSCheckContext state = %q, want %q", state, CertFail)
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	time.AfterFunc(80*time.Millisecond, cancel2)
+	start = time.Now()
+	if received, _ := downloadRangeContext(ctx2, ip, "example.com", "/x", 1024, 0); received != 0 {
+		t.Errorf("downloadRangeContext received %d bytes, want 0", received)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("downloadRangeContext took %v after cancel, want <= 1s", elapsed)
+	}
+}
+
+// TestStabilityCachedContextWaiterCancel 验证等待同一 IP 稳定性采样的并发请求在取消时立即返回。
+func TestStabilityCachedContextWaiterCancel(t *testing.T) {
+	e, _, _ := testEngine(t)
+	ip := "203.0.113.10"
+	flight := &stabFlight{done: make(chan struct{})}
+	e.cache.stabFlight[ip] = flight
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start := time.Now()
+	st := e.stabilityCachedContext(ctx, ip)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("stabilityCachedContext waiter took %v after cancel", elapsed)
+	}
+	if st.Samples != 0 {
+		t.Fatalf("cancelled waiter got stats %+v, want zero", st)
+	}
+	close(flight.done)
+}
+
+// TestHTTPGetBytesContextCancel 验证清单 / DoH 等 HTTP 请求在取消时立即中断。
+func TestHTTPGetBytesContextCancel(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+	begin := time.Now()
+	if _, err := httpGetBytesContext(ctx, srv.URL, nil, 5*time.Second, 1024); err == nil {
+		t.Fatal("httpGetBytesContext should fail after cancel")
+	}
+	if elapsed := time.Since(begin); elapsed > time.Second {
+		t.Errorf("httpGetBytesContext took %v after cancel, want <= 1s", elapsed)
 	}
 }
 

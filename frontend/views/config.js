@@ -54,7 +54,7 @@ export function renderView(state) {
   const channelText = state.target ? `${state.target.label || '可用'}` : (speed ? '自动探测补包分片' : '未启用（快速检测）');
 
   const runBtn = scanning
-    ? `<button class="btn btn-on-anchor is-danger" data-action="cancel">${ico('stop', 16)} 取消检测</button>`
+    ? `<button class="btn btn-on-anchor is-danger" data-action="cancel" ${state.cancelling ? 'disabled' : ''}>${ico('stop', 16)} ${state.cancelling ? '正在取消…' : '取消检测'}</button>`
     : `<button class="btn btn-on-anchor" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} ${state.scan ? '重新检测' : '开始检测'}</button>`;
 
   const lead = leadHTML({

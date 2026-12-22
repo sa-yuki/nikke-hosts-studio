@@ -295,6 +295,21 @@ test('选择器：推荐清单与生效规则对比', () => {
   assert.deepEqual(dnsStats(DNS_LOG), { total: 3, hits: 2, misses: 1 });
 });
 
+test('候选列表：联机网关稳定性徽标与同族来源', async () => {
+  const { candidateListHTML } = await import('../frontend/views/scan.js');
+  const html = candidateListHTML([
+    { ip: '43.152.43.101', family: 4, ms: 190, cert: 'ok', certText: 'OK', sources: ['seed', 'sibling'], stats: { samples: 10, fails: 0, minMs: 185, avgMs: 196, p50Ms: 190, p95Ms: 230, maxMs: 250, jitterMs: 40, spikes: 1 } },
+    { ip: '43.152.134.184', family: 4, ms: 370, cert: 'ok', certText: 'OK', sources: ['system_dns'], stats: { samples: 10, fails: 0, minMs: 368, avgMs: 372, p50Ms: 371, p95Ms: 393, maxMs: 400, jitterMs: 22, spikes: 0 } },
+  ], ['43.152.43.101']);
+  assert.match(html, /同族/);
+  assert.match(html, /P95 230ms/);
+  assert.match(html, /抖动 40ms/);
+  assert.match(html, /重传 1/);
+  assert.doesNotMatch(html, /undefined|NaN|\[object Object\]/);
+  const plain = candidateListHTML([{ ip: '1.1.1.1', family: 4, ms: 10, cert: 'ok', certText: 'OK', sources: ['seed'] }], []);
+  assert.doesNotMatch(plain, /P95/);
+});
+
 test('演示 API：移动端本地方法（加速 / 规则 / 历史 / 回滚 / 日志）', async () => {
   globalThis.window.__demoFast = true;
   const demo = createDemoApi();

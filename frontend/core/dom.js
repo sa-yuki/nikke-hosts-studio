@@ -14,7 +14,20 @@ export const fmtSize = (bytes) => (bytes >= 1024 ? `${(bytes / 1024).toFixed(1)}
 
 export const famBadge = (f) => `<span class="badge v${f === 6 ? 6 : 4}">IPv${f === 6 ? 6 : 4}</span>`;
 
-export const SOURCE_LABEL = { hosts: 'hosts', system_dns: '系统 DNS', seed: '内置 v4', v6seed: '手填 v6', dynamic_v6: '动态 v6', dynamic_v4: '动态 v4' };
+export const SOURCE_LABEL = { hosts: 'hosts', system_dns: '系统 DNS', seed: '内置 v4', sibling: '同族', v6seed: '手填 v6', dynamic_v6: '动态 v6', dynamic_v4: '动态 v4' };
+
+// 联机网关候选的稳定性徽标（仅 row.stats 存在时渲染）
+export function stabilityBadge(row) {
+  const s = row && row.stats;
+  if (!s || !s.samples) return '';
+  const warn = (s.spikes || 0) > 0 || (s.fails || 0) > 0;
+  const parts = [`P95 ${s.p95Ms}ms`];
+  if (s.jitterMs) parts.push(`抖动 ${s.jitterMs}ms`);
+  if (s.spikes) parts.push(`重传 ${s.spikes}`);
+  if (s.fails) parts.push(`失败 ${s.fails}`);
+  const title = `稳定性采样 ${s.samples} 次${s.fails ? ` · 失败 ${s.fails}` : ''} · 最小 ${s.minMs}ms · 平均 ${s.avgMs}ms · P95 ${s.p95Ms}ms · 最大 ${s.maxMs}ms · 抖动 ${s.jitterMs}ms · 重传尖峰 ${s.spikes}`;
+  return `<span class="badge ${warn ? 'warn' : 'muted'}" title="${esc(title)}">${esc(parts.join(' · '))}</span>`;
+}
 
 export function srcTags(sources) {
   return `<span class="src-tags">${(sources || []).map((s) => `<span class="src-tag ${s === 'hosts' ? 'hosts' : (s.startsWith('dynamic_v6') || s === 'v6seed' ? 'v6' : '')}">${esc(SOURCE_LABEL[s] || s)}</span>`).join('')}</span>`;

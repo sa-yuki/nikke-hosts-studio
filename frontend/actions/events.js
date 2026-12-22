@@ -156,7 +156,7 @@ function handleClick(store, e) {
       startScan(store);
       break;
     case 'cancel':
-      cancelScan();
+      cancelScan(store);
       break;
     case 'select-server': {
       const ip = el.dataset.ip;

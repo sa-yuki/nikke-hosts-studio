@@ -77,6 +77,36 @@ func TestLiveForumScan(t *testing.T) {
 	}
 }
 
+// TestLiveGatewayScan 真实网络检查联机网关：同族候选共享与稳定性采样排序。
+func TestLiveGatewayScan(t *testing.T) {
+	if os.Getenv("NIKKE_LIVE") == "" {
+		t.Skip("set NIKKE_LIVE=1 to run live network test")
+	}
+	domains := []string{"global-match.nikke-kr.com", "jp-match.nikke-kr.com", "us-match.nikke-kr.com"}
+	dir := t.TempDir()
+	paths := BuildPaths(dir, filepath.Join(dir, "hosts"))
+	e := New(paths, nil)
+	res, err := e.Scan(ScanRequest{Domains: domains, Mode: "auto", Speed: false})
+	if err != nil {
+		t.Fatalf("gateway scan failed: %v", err)
+	}
+	for _, r := range res.Results {
+		withStats := 0
+		for _, row := range r.Rows {
+			if row.Stats != nil {
+				withStats++
+			}
+		}
+		t.Logf("%s selected=%v stable=%v rows=%d withStats=%d", r.Domain, r.Selected, r.RankedByStability, len(r.Rows), withStats)
+		if len(r.Selected) == 0 {
+			t.Errorf("gateway domain %s has no usable address", r.Domain)
+		}
+		if !r.RankedByStability || withStats == 0 {
+			t.Errorf("gateway domain %s did not run stability sampling", r.Domain)
+		}
+	}
+}
+
 // TestLiveScan 真实网络冒烟测试：默认跳过，设置 NIKKE_LIVE=1 后运行。
 // 会真实查询 DNS、校验证书与测速，不写入系统 hosts（使用临时目录）。
 func TestLiveScan(t *testing.T) {

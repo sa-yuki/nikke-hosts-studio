@@ -1,5 +1,5 @@
 // 视图：检测台（待机 / 扫描中）与检测结果页（按服务器归组的工作台）。
-import { ico, esc, fmtKbps, famBadge, srcTags, certStateBadge, latClass, logClass } from '../core/dom.js';
+import { ico, esc, fmtKbps, famBadge, srcTags, certStateBadge, stabilityBadge, latClass, logClass } from '../core/dom.js';
 import { MODE_LABEL } from '../core/constants.js';
 import { groupScanServers } from '../core/selectors.js';
 import { leadHTML, cardHeadHTML, leadStatHTML, consoleHTML, radarHTML } from '../core/ui/components.js';
@@ -17,6 +17,7 @@ export function candidateListHTML(rows, selected) {
       <div class="cand-stats">
         <span class="lat ${latClass(r.ms)}">${r.ms != null ? `${r.ms}ms` : '—'}</span>
         ${certStateBadge(r)}
+        ${stabilityBadge(r)}
         ${speed ? `<span class="speed-cell">${speed}</span>` : ''}
       </div>
     </div>`;
@@ -41,6 +42,10 @@ function serverDetailHTML(state, g) {
     const domOpen = state.expanded.has(res.domain);
     const meta = [];
     if (row && row.ms != null) meta.push(`<span class="srv-ms ${latClass(row.ms)}">${row.ms}ms</span>`);
+    if (row && row.stats && row.stats.samples) {
+      const stTxt = `P95 ${row.stats.p95Ms}ms${row.stats.spikes ? ` · 重传 ${row.stats.spikes}` : ''}`;
+      meta.push(`<span class="chip-speed" title="稳定性采样 ${row.stats.samples} 次 · 抖动 ${row.stats.jitterMs}ms · 失败 ${row.stats.fails}">${esc(stTxt)}</span>`);
+    }
     if (row && row.kbps) meta.push(`<span class="chip-speed">单 ${fmtKbps(row.kbps)}</span>`);
     if (row && row.multiKbps) meta.push(`<span class="chip-speed">${row.multiThreads || 4} 线程 ${fmtKbps(row.multiKbps)}</span>`);
     const rows = res.rows || [];
@@ -187,7 +192,7 @@ export function renderView(state) {
   const msg = scanning ? (state.progress.message || '准备中…') : '准备就绪：确认检测设置后点击「开始检测」';
   const configSummary = `${MODE_LABEL[mode]} · ${speed ? '完整检测' : '快速检测'} · ${selected.size}/${domains.length} 个域名`;
   const runBtn = scanning
-    ? `<button class="btn btn-lg btn-on-anchor is-danger" data-action="cancel">${ico('stop', 16)} 取消检测</button>`
+    ? `<button class="btn btn-lg btn-on-anchor is-danger" data-action="cancel" ${state.cancelling ? 'disabled' : ''}>${ico('stop', 16)} ${state.cancelling ? '正在取消…' : '取消检测'}</button>`
     : `<button class="btn btn-lg btn-on-anchor" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} 开始检测</button>`;
 
   const meta = `

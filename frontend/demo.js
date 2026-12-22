@@ -66,6 +66,7 @@ function pickIPs(domain, needSpeed) {
 
 function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
   const r = rng(hash(domain) + seedOffset);
+  const isGateway = /-(lobby|match)\.nikke-kr\.com$/.test(domain);
   const ips = pickIPs(domain, needSpeed).filter((ip) => demo.ipv6Available || !ip.includes(':'));
   if (!ips.length) ips.push('43.174.12.42');
   const rows = ips.map((ip, i) => {
@@ -75,11 +76,22 @@ function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
     const certStates = bad ? [['mismatch', '不符'], ['invalid', '过期']] : null;
     const cert = bad ? certStates[Math.floor(r() * 2)] : ['ok', 'OK'];
     const sources = i === 0
-      ? (family === 6 ? ['dynamic_v6'] : (demo.current.some((c) => c.domain === domain && c.ip === ip) ? ['hosts'] : ['seed']))
-      : (family === 6 ? ['dynamic_v6'] : (r() < 0.5 ? ['system_dns'] : ['seed']));
+      ? (family === 6 ? ['dynamic_v6'] : (demo.current.some((c) => c.domain === domain && c.ip === ip) ? ['hosts'] : (isGateway ? ['sibling'] : ['seed'])))
+      : (family === 6 ? ['dynamic_v6'] : (isGateway && i === 1 ? ['sibling'] : (r() < 0.5 ? ['system_dns'] : ['seed'])));
+    let stats = null;
+    if (isGateway && cert[0] === 'ok') {
+      const spikes = i > 0 && r() < 0.35 ? 1 : 0;
+      const jitter = 12 + Math.floor(r() * 22);
+      const p50 = ms + 4;
+      const p95 = p50 + jitter + spikes * 900;
+      stats = {
+        samples: 10, fails: 0, minMs: ms, avgMs: ms + 8, p50Ms: p50, p95Ms: p95,
+        maxMs: p95 + 8 + Math.floor(r() * 16), jitterMs: p95 - p50, spikes,
+      };
+    }
     return {
       ip, family, ms, cert: cert[0], certText: cert[1], certNote: cert[0] === 'invalid' ? '有效期 2026-11-01 00:00 ~ 2026-12-01 00:00' : '',
-      kbps: null, samples: [], multiKbps: null, multiThreads: 0, sources, quickMs: Math.max(8, ms - Math.floor(r() * 12)),
+      kbps: null, samples: [], multiKbps: null, multiThreads: 0, sources, quickMs: Math.max(8, ms - Math.floor(r() * 12)), stats,
     };
   });
   const good = rows.filter((x) => x.cert === 'ok');
@@ -94,9 +106,12 @@ function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
       }
     });
   }
+  const score = (x) => (x.stats
+    ? x.stats.p95Ms + x.stats.jitterMs + x.stats.spikes * 80 + x.stats.fails * 500
+    : x.ms);
   const ranked = needSpeed && domain === 'cloud.nikke-kr.com' && speed
     ? [...good].sort((a, b) => (b.multiKbps || b.kbps || 0) - (a.multiKbps || a.kbps || 0) || a.ms - b.ms)
-    : [...good].sort((a, b) => a.ms - b.ms);
+    : (isGateway ? [...good].sort((a, b) => score(a) - score(b) || a.ms - b.ms) : [...good].sort((a, b) => a.ms - b.ms));
   const best = ranked[0]?.ip || '';
   const bestV4 = ranked.find((x) => x.family === 4)?.ip || '';
   const bestV6 = ranked.find((x) => x.family === 6)?.ip || '';
@@ -108,6 +123,7 @@ function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
   return {
     domain, role, best, bestV4, bestV6, rows, selected,
     rankedBySpeed: needSpeed && domain === 'cloud.nikke-kr.com' && speed,
+    rankedByStability: isGateway,
     dynamicV6: domain === 'cloud.nikke-kr.com' ? 3 : (domain.startsWith('us-') || domain.endsWith('match.nikke-kr.com') ? 2 : 0),
     dynamicV4: domain === 'cloud.nikke-kr.com' ? 4 : 0,
     totalCandidates: rows.length + (r() < 0.5 ? 2 : 0),
@@ -518,7 +534,11 @@ async function demoScan(req) {
       if (res.dynamicV4) recLog(`      动态发现 ${res.dynamicV4} 条 AWS CloudFront IPv4（已过证书校验）`);
       for (const row of res.rows) {
         const mark = row.sources.includes('hosts') ? ' ← hosts' : (row.sources.includes('dynamic_v6') ? ' ← 动态发现' : '');
-        recLog(`      v${row.family} ${row.ip.padEnd(20)} ${String(row.ms).padStart(4)}ms  证书${row.certText}${row.certNote ? '  ← ' + row.certNote : ''}${mark}`);
+        if (row.stats) {
+          recLog(`      v${row.family} ${row.ip.padEnd(20)} 最小 ${String(row.stats.minMs).padStart(4)}ms 平均 ${row.stats.avgMs}ms P95 ${row.stats.p95Ms}ms 抖动 ${row.stats.jitterMs}ms 重传 ${row.stats.spikes}/${row.stats.samples + row.stats.fails}  证书${row.certText}${mark}`);
+        } else {
+          recLog(`      v${row.family} ${row.ip.padEnd(20)} ${String(row.ms).padStart(4)}ms  证书${row.certText}${row.certNote ? '  ← ' + row.certNote : ''}${mark}`);
+        }
       }
       if (res.speedTested) {
         for (const row of res.rows.filter((r) => r.multiKbps)) {
@@ -528,6 +548,7 @@ async function demoScan(req) {
       if (res.selected.length) {
         recLog(`      → 选中 ${res.selected.map((ip) => `v${ip.includes(':') ? 6 : 4} ${ip}`).join(' + ')}`);
         if (res.rankedBySpeed) recLog('        （按多线程聚合吞吐排序，单线程作次关键字）');
+        if (res.rankedByStability) recLog('        （联机网关按稳定性排序：P95 + 抖动 + 重传尖峰，失败额外惩罚）');
       } else if (res.reason === '当前模式跳过') {
         recLog(`      → 当前模式（${mode}）下没有可用地址`);
       } else {

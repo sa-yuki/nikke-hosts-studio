@@ -150,6 +150,7 @@ export async function startScan(store) {
   if (!domains.length) { toast('请至少选择一个检测域名', 'warn'); return; }
   store.setState((s) => {
     s.scanning = true;
+    s.cancelling = false;
     s.scan = null;
     s.results = {};
     s.resultOrder = [];
@@ -174,6 +175,7 @@ export async function startScan(store) {
       s.assetInfo = res.assetInfo || s.assetInfo;
       s.scanReq.mode = res.mode || s.scanReq.mode;
       s.scanning = false;
+      s.cancelling = false;
       s.openServer = null;
       s.page = 'scan';
       s.subPage = null;
@@ -191,12 +193,14 @@ export async function startScan(store) {
     if (msg.includes('取消')) {
       store.setState((s) => {
         s.scanning = false;
+        s.cancelling = false;
         s.progress = { percent: 0, message: '检测已取消', phase: '', domain: '' };
       });
       toast('检测已取消', 'warn');
     } else {
       store.setState((s) => {
         s.scanning = false;
+        s.cancelling = false;
         s.log.push('错误: ' + msg);
         s.progress = { percent: 0, message: '检测失败：' + msg, phase: '', domain: '' };
       });
@@ -205,9 +209,17 @@ export async function startScan(store) {
   }
 }
 
-export async function cancelScan() {
-  try { await api.cancel(); } catch (_) { /* ignore */ }
+export async function cancelScan(store) {
+  if (store?.state?.cancelling) return;
+  if (store) store.update({ cancelling: true });
   toast('正在取消检测…', 'info', 1800);
+  try { await api.cancel(); } catch (_) { /* ignore */ }
+  // 极短时间内“开始 → 取消”时，取消请求可能早于引擎登记取消函数；仍在检测就补发几次。
+  for (let i = 0; i < 4 && store?.state?.scanning; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (!store.state.scanning) break;
+    try { await api.cancel(); } catch (_) { /* ignore */ }
+  }
 }
 
 /* ---------- 加速启停 / 规则应用 / 回滚 ---------- */

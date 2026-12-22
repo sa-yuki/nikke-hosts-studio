@@ -13,6 +13,7 @@ export function createInitialState(env = {}) {
 
     // ---- 检测台 / 检测设置 ----
     scanning: false,
+    cancelling: false,
     scanReq: { mode: 'auto', speed: true, domains: new Set() },
     scan: null,
     results: {},

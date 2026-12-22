@@ -173,7 +173,7 @@ function configView(state) {
 
     <div class="m-sticky-cta">
       ${scanning
-        ? `<button class="m-btn m-btn-soft m-btn-lg m-btn-block" data-action="cancel">${ico('stop', 15)} 取消检测</button>`
+        ? `<button class="m-btn m-btn-soft m-btn-lg m-btn-block" data-action="cancel" ${state.cancelling ? 'disabled' : ''}>${ico('stop', 15)} ${state.cancelling ? '正在取消…' : '取消检测'}</button>`
         : `<button class="m-btn m-btn-grad m-btn-lg m-btn-block" data-action="start" ${selected.size ? '' : 'disabled'}>${ico('play', 16)} ${state.scan ? '重新检测' : '开始检测'}（${selected.size} 个域名）</button>`}
       <div class="m-sticky-note">${scanning ? '检测进行中，设置暂时锁定' : `约 ${speed ? '1 分钟' : '30 秒'} · 检测完成后自动回到检测结果`}</div>
     </div>

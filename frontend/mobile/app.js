@@ -222,7 +222,7 @@ const CLICK = {
   'sheet-mask': (s, el, e) => { if (e.target === el) actions.closeSheet(s); },
 
   start: (s) => actions.startScan(s),
-  cancel: () => actions.cancelScan(),
+  cancel: (s) => actions.cancelScan(s),
   mode: (s, el) => actions.saveMode(s, el.dataset.mode),
   depth: (s, el) => actions.setDepth(s, el.dataset.speed === '1'),
   'toggle-domain': (s, el) => actions.toggleDomain(s, el.dataset.domain),

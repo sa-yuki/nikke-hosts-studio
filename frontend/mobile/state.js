@@ -19,6 +19,7 @@ export function createMobileState(env = {}) {
 
     // ---- 检测 ----
     scanning: false,
+    cancelling: false,
     scanReq: { mode: 'auto', speed: true, domains: new Set() },
     scan: null,
     results: {},

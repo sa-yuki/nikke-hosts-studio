@@ -3,26 +3,36 @@ package engine
 // 检测引擎的静态常量。
 
 const (
-	LatencyRounds       = 4
-	LatencyWarmup       = 1
-	LatencyTimeoutMS    = 1500
-	SpeedBytes          = 2 * 1024 * 1024
-	SpeedSamples        = 2
-	SpeedTimeCap        = 6 // 秒
-	SpeedTopPerFamily   = 5
-	SpeedFullTopN       = 8
-	SpeedThreads        = 4
-	SpeedThreadBytes    = 512 * 1024
-	LatencyTopN         = 6
-	MaxCheckPerFamily   = 8
-	QuickSpeedBytes     = 256 * 1024
-	DNSTimeoutMS        = 1000
-	DOHTokenTimeoutMS   = 2500
-	MaxResolvePerFamily = 20
-	DetectCacheTTL      = 180 // 秒
-	SpeedMetaTTL        = 12 * 3600
-	IPv6EgressCacheTTL  = 300 // 秒
-	DefaultPort         = 443
+	LatencyRounds    = 4
+	LatencyWarmup    = 1
+	LatencyTimeoutMS = 1500
+	// 联机网关（*-lobby / *-match）稳定性采样：预热 1 次后连续建连 10 次，
+	// 统计 P95 / 抖动 / 重传尖峰 / 失败次数，避免只看 4 次握手最小值。
+	StabilityProbes      = 10
+	StabilityWarmup      = 1
+	StabilityTimeoutMS   = 1500
+	StabilitySpikeWeight = 80  // 每次重传尖峰折算的毫秒惩罚
+	StabilityFailWeight  = 500 // 每次建连失败折算的毫秒惩罚
+	SpeedBytes           = 2 * 1024 * 1024
+	SpeedSamples         = 2
+	SpeedTimeCap         = 6 // 秒
+	SpeedTopPerFamily    = 5
+	SpeedFullTopN        = 8
+	SpeedThreads         = 4
+	SpeedThreadBytes     = 512 * 1024
+	LatencyTopN          = 6
+	MaxCheckPerFamily    = 8
+	QuickSpeedBytes      = 256 * 1024
+	DNSTimeoutMS         = 1000
+	DOHTokenTimeoutMS    = 2500
+	MaxResolvePerFamily  = 20
+	ScanPrepareWorkers   = 12  // 准备阶段（DNS / 动态发现）并发域名数
+	ScanWorkers          = 12  // 域名检测阶段并发域名数
+	SpeedPrecheckWorkers = 4   // 下载粗测并发数
+	DetectCacheTTL       = 180 // 秒
+	SpeedMetaTTL         = 12 * 3600
+	IPv6EgressCacheTTL   = 300 // 秒
+	DefaultPort          = 443
 )
 
 // IPMode 是 hosts 写入模式。

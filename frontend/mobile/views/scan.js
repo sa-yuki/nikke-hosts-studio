@@ -79,7 +79,7 @@ function scanningView(state) {
         <div class="m-progress"><span id="m-scan-bar" style="width:${pct}%"></span></div>
         <div class="m-scan-progress-meta"><span id="m-scan-count">${esc(count)}</span><b id="m-scan-pct">${pct}%</b></div>
       </div>
-      <button class="m-btn m-btn-hero-danger m-btn-lg m-btn-block" data-action="cancel">${ico('stop', 15)} 取消检测</button>
+      <button class="m-btn m-btn-hero-danger m-btn-lg m-btn-block" data-action="cancel" ${state.cancelling ? 'disabled' : ''}>${ico('stop', 15)} ${state.cancelling ? '正在取消…' : '取消检测'}</button>
       <div class="m-scan-foot">检测期间请保持屏幕常亮；切到后台可能会被系统暂停</div>
     </section>
     ${logPreviewHTML(state)}
@@ -91,6 +91,7 @@ function serverCardHTML(g, open) {
   const rows = g.members.map(({ res, row }) => {
     const meta = [];
     if (row && row.ms != null) meta.push(`<span class="m-ms ${latClass(row.ms)}">${row.ms} ms</span>`);
+    if (row && row.stats && row.stats.samples) meta.push(`<span class="m-speed">P95 ${row.stats.p95Ms} ms${row.stats.spikes ? ` · 重传 ${row.stats.spikes}` : ''}</span>`);
     if (row && row.multiKbps) meta.push(`<span class="m-speed">${row.multiThreads || 4} 线程 ${fmtKbps(row.multiKbps)}</span>`);
     else if (row && row.kbps) meta.push(`<span class="m-speed">单线程 ${fmtKbps(row.kbps)}</span>`);
     return `<button class="m-dom-row" data-action="open-candidates" data-domain="${esc(res.domain)}">

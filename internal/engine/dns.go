@@ -170,8 +170,16 @@ func dnsBuildQuery(domain string, qtype uint16) ([]byte, uint16, error) {
 // dnsQuery 向指定 DNS 服务器发一次 UDP 查询；响应被截断（TC）时自动改用 TCP 重试。
 // 失败 ok=false；成功返回列表（可能为空）。
 func dnsQuery(server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
+	return dnsQueryContext(context.Background(), server, domain, qtype, timeout)
+}
+
+// dnsQueryContext 与 dnsQuery 相同；ctx 取消时立即关闭连接中止等待。
+func dnsQueryContext(ctx context.Context, server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
 	if timeout <= 0 {
 		timeout = DNSTimeoutMS * time.Millisecond
+	}
+	if ctx.Err() != nil {
+		return nil, false
 	}
 	packet, id, err := dnsBuildQuery(domain, qtype)
 	if err != nil {
@@ -181,10 +189,13 @@ func dnsQuery(server, domain string, qtype uint16, timeout time.Duration) ([]str
 	if IPVersion(server) == 6 {
 		network = "udp6"
 	}
-	conn, err := net.DialTimeout(network, net.JoinHostPort(server, "53"), timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(server, "53"))
 	if err != nil {
 		return nil, false
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(packet); err != nil {
 		_ = conn.Close()
@@ -193,26 +204,36 @@ func dnsQuery(server, domain string, qtype uint16, timeout time.Duration) ([]str
 	buf := make([]byte, 4096)
 	n, err := conn.Read(buf)
 	_ = conn.Close()
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return nil, false
 	}
 	if n >= 12 && binary.BigEndian.Uint16(buf[0:2]) == id && binary.BigEndian.Uint16(buf[2:4])&0x0200 != 0 {
-		return dnsQueryTCP(server, packet, id, qtype, timeout)
+		return dnsQueryTCPContext(ctx, server, packet, id, qtype, timeout)
 	}
 	return parseDNSResponse(buf[:n], id, qtype)
 }
 
 // dnsQueryTCP 以 TCP 重发同一查询（2 字节长度前缀），用于处理 TC 截断响应。
 func dnsQueryTCP(server string, packet []byte, id uint16, qtype uint16, timeout time.Duration) ([]string, bool) {
+	return dnsQueryTCPContext(context.Background(), server, packet, id, qtype, timeout)
+}
+
+func dnsQueryTCPContext(ctx context.Context, server string, packet []byte, id uint16, qtype uint16, timeout time.Duration) ([]string, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
 	network := "tcp4"
 	if IPVersion(server) == 6 {
 		network = "tcp6"
 	}
-	conn, err := net.DialTimeout(network, net.JoinHostPort(server, "53"), timeout)
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(server, "53"))
 	if err != nil {
 		return nil, false
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	msg := make([]byte, 2+len(packet))
 	binary.BigEndian.PutUint16(msg[0:2], uint16(len(packet)))
@@ -232,19 +253,29 @@ func dnsQueryTCP(server string, packet []byte, id uint16, qtype uint16, timeout 
 	if _, err := io.ReadFull(conn, resp); err != nil {
 		return nil, false
 	}
+	if ctx.Err() != nil {
+		return nil, false
+	}
 	return parseDNSResponse(resp, id, qtype)
 }
 
 // dohQuery 通过指定 DoH 服务器（RFC 8484 POST）查询 A/AAAA。
 func (e *Engine) dohQuery(server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
+	return e.dohQueryContext(context.Background(), server, domain, qtype, timeout)
+}
+
+func (e *Engine) dohQueryContext(ctx context.Context, server, domain string, qtype uint16, timeout time.Duration) ([]string, bool) {
 	if timeout <= 0 {
 		timeout = DOHTokenTimeoutMS * time.Millisecond
+	}
+	if ctx.Err() != nil {
+		return nil, false
 	}
 	packet, id, err := dnsBuildQuery(domain, qtype)
 	if err != nil {
 		return nil, false
 	}
-	req, err := http.NewRequest("POST", server, bytes.NewReader(packet))
+	req, err := http.NewRequestWithContext(ctx, "POST", server, bytes.NewReader(packet))
 	if err != nil {
 		return nil, false
 	}
@@ -261,7 +292,7 @@ func (e *Engine) dohQuery(server, domain string, qtype uint16, timeout time.Dura
 		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return nil, false
 	}
 	return parseDNSResponse(data, id, qtype)
@@ -273,7 +304,14 @@ func dnsCacheKey(domain string, qtype uint16) string {
 
 // dohLookupAll 并行查询所有可用的内置 DoH 服务器并合并去重。
 func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
+	return e.dohLookupAllContext(context.Background(), domain, qtype)
+}
+
+func (e *Engine) dohLookupAllContext(ctx context.Context, domain string, qtype uint16) []string {
 	if qtype == 28 && !e.ipv6EgressOK() {
+		return []string{}
+	}
+	if ctx.Err() != nil {
 		return []string{}
 	}
 	domain = normDomain(domain)
@@ -301,11 +339,14 @@ func (e *Engine) dohLookupAll(domain string, qtype uint16) []string {
 		wg.Add(1)
 		go func(i int, server string) {
 			defer wg.Done()
-			ips, ok := e.dohQuery(server, domain, qtype, 0)
+			ips, ok := e.dohQueryContext(ctx, server, domain, qtype, 0)
 			results[i] = dohRes{ips: ips, ok: ok}
 		}(i, server)
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return []string{}
+	}
 
 	out := []string{}
 	for i, r := range results {
@@ -332,6 +373,7 @@ func (e *Engine) resetDNSCache() {
 	e.cache.mu.Lock()
 	e.cache.dnsAll = map[string][]string{}
 	e.cache.doh = map[string][]string{}
+	e.cache.sys = map[string][]string{}
 	e.cache.dnsDead = map[string]bool{}
 	e.cache.dohDead = map[string]bool{}
 	e.cache.mu.Unlock()
@@ -339,7 +381,14 @@ func (e *Engine) resetDNSCache() {
 
 // dnsLookupAll 同时向所有可用的内置 IPv4 / IPv6 DNS 查询并合并去重。
 func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
+	return e.dnsLookupAllContext(context.Background(), domain, qtype)
+}
+
+func (e *Engine) dnsLookupAllContext(ctx context.Context, domain string, qtype uint16) []string {
 	if qtype == 28 && !e.ipv6EgressOK() {
+		return []string{}
+	}
+	if ctx.Err() != nil {
 		return []string{}
 	}
 	domain = normDomain(domain)
@@ -355,46 +404,41 @@ func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
 	if e.ipv6EgressOK() {
 		servers = append(servers, IPv6DNSServers...)
 	}
-	seen := map[string]bool{}
+	e.cache.mu.Lock()
+	live := make([]string, 0, len(servers))
+	for _, s := range servers {
+		if !e.cache.dnsDead[s] {
+			live = append(live, s)
+		}
+	}
+	e.cache.mu.Unlock()
+
+	// DoH 与 UDP 查询并行，避免 UDP 全部超时后再白等一次 DoH 超时。
+	dohCh := make(chan []string, 1)
+	go func() { dohCh <- e.dohLookupAllContext(ctx, domain, qtype) }()
+
 	type res struct {
 		server string
 		ips    []string
 		ok     bool
 	}
-	jobs := make(chan string)
-	results := make(chan res, len(servers))
-	var wg sync.WaitGroup
-	workers := 16
-	if len(servers) < workers {
-		workers = len(servers)
+	// 所有服务器一次性并发查询：单台超时 1s 只影响自己，不再把整轮解析拆成多批串行等待。
+	results := make([]res, len(live))
+	parallelForCtx(ctx, len(live), len(live), func(i int) {
+		ips, ok := dnsQueryContext(ctx, live[i], domain, qtype, 0)
+		results[i] = res{live[i], ips, ok}
+	})
+	if ctx.Err() != nil {
+		return []string{}
 	}
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for s := range jobs {
-				ips, ok := dnsQuery(s, domain, qtype, 0)
-				results <- res{s, ips, ok}
-			}
-		}()
+	var dohIPs []string
+	select {
+	case dohIPs = <-dohCh:
+	case <-ctx.Done():
+		return []string{}
 	}
-	go func() {
-		for _, s := range servers {
-			e.cache.mu.Lock()
-			dead := e.cache.dnsDead[s]
-			e.cache.mu.Unlock()
-			if dead || seen[s] {
-				continue
-			}
-			seen[s] = true
-			jobs <- s
-		}
-		close(jobs)
-		wg.Wait()
-		close(results)
-	}()
 	out := []string{}
-	for r := range results {
+	for _, r := range results {
 		if !r.ok {
 			e.cache.mu.Lock()
 			e.cache.dnsDead[r.server] = true
@@ -407,7 +451,7 @@ func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
 			}
 		}
 	}
-	for _, ip := range e.dohLookupAll(domain, qtype) {
+	for _, ip := range dohIPs {
 		if !containsString(out, ip) {
 			out = append(out, ip)
 		}
@@ -418,8 +462,12 @@ func (e *Engine) dnsLookupAll(domain string, qtype uint16) []string {
 	return append([]string{}, out...)
 }
 
-// systemIPs 只走系统解析（含 hosts），不查内置公共 DNS。
-func systemIPs(domain string, family int) []string {
+// lookupSystemIPs 只走系统解析（含 hosts），不查内置公共 DNS。
+func lookupSystemIPs(domain string, family int) []string {
+	return lookupSystemIPsContext(context.Background(), domain, family)
+}
+
+func lookupSystemIPsContext(parent context.Context, domain string, family int) []string {
 	domain = normDomain(domain)
 	network := "ip"
 	switch family {
@@ -428,7 +476,7 @@ func systemIPs(domain string, family int) []string {
 	case 6:
 		network = "ip6"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupIP(ctx, network, domain)
 	if err != nil {
@@ -444,26 +492,79 @@ func systemIPs(domain string, family int) []string {
 	return out
 }
 
+// systemIPs 只走系统解析（含 hosts），同一次检测内按 域名+族 缓存，避免重复解析。
+func (e *Engine) systemIPs(domain string, family int) []string {
+	return e.systemIPsContext(context.Background(), domain, family)
+}
+
+func (e *Engine) systemIPsContext(ctx context.Context, domain string, family int) []string {
+	if ctx.Err() != nil {
+		return []string{}
+	}
+	domain = normDomain(domain)
+	key := dnsCacheKey(domain, uint16(family))
+	e.cache.mu.Lock()
+	if v, ok := e.cache.sys[key]; ok {
+		e.cache.mu.Unlock()
+		return append([]string{}, v...)
+	}
+	e.cache.mu.Unlock()
+	out := lookupSystemIPsContext(ctx, domain, family)
+	if ctx.Err() != nil {
+		return []string{}
+	}
+	e.cache.mu.Lock()
+	e.cache.sys[key] = out
+	e.cache.mu.Unlock()
+	return append([]string{}, out...)
+}
+
 // resolveIPs 解析域名的全局地址：系统解析 + 全部内置公共 DNS + DoH，按 v4 在前排序。
-// family: 0 双栈 / 4 仅 IPv4 / 6 仅 IPv6。
+// family: 0 双栈 / 4 仅 IPv4 / 6 仅 IPv6。系统解析、v4 与 v6 查询并行进行。
 func (e *Engine) resolveIPs(domain string, family int) []string {
+	return e.resolveIPsContext(context.Background(), domain, family)
+}
+
+func (e *Engine) resolveIPsContext(ctx context.Context, domain string, family int) []string {
+	if ctx.Err() != nil {
+		return []string{}
+	}
 	domain = normDomain(domain)
 	v6OK := e.ipv6EgressOK()
-	out := []string{}
-	if family != 6 || v6OK {
-		out = systemIPs(domain, family)
-	}
 	want4 := family == 0 || family == 4
 	want6 := (family == 0 || family == 6) && v6OK
-	if want4 {
-		for _, ip := range e.dnsLookupAll(domain, 1) {
-			if !containsString(out, ip) {
-				out = append(out, ip)
-			}
+	sysCh := make(chan []string, 1)
+	go func() {
+		if family != 6 || v6OK {
+			sysCh <- e.systemIPsContext(ctx, domain, family)
+		} else {
+			sysCh <- nil
 		}
+	}()
+	var dns4, dns6 []string
+	var wg sync.WaitGroup
+	if want4 {
+		wg.Add(1)
+		go func() { defer wg.Done(); dns4 = e.dnsLookupAllContext(ctx, domain, 1) }()
 	}
 	if want6 {
-		for _, ip := range e.dnsLookupAll(domain, 28) {
+		wg.Add(1)
+		go func() { defer wg.Done(); dns6 = e.dnsLookupAllContext(ctx, domain, 28) }()
+	}
+	var sys []string
+	select {
+	case sys = <-sysCh:
+	case <-ctx.Done():
+		wg.Wait()
+		return []string{}
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return []string{}
+	}
+	out := []string{}
+	for _, ips := range [][]string{sys, dns4, dns6} {
+		for _, ip := range ips {
 			if !containsString(out, ip) {
 				out = append(out, ip)
 			}

@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,25 +33,28 @@ type CandidateRow struct {
 	MultiThreads int      `json:"multiThreads"`
 	Sources      []string `json:"sources"`
 	QuickMS      *int     `json:"quickMs"`
+	// Stats 仅联机网关（*-lobby / *-match）候选有值：多次建连的稳定性采样。
+	Stats *ProbeStats `json:"stats,omitempty"`
 }
 
 // DomainResult 是一个域名的检测结果。
 type DomainResult struct {
-	Domain          string         `json:"domain"`
-	Role            string         `json:"role"`
-	Best            string         `json:"best"`
-	BestV4          string         `json:"bestV4"`
-	BestV6          string         `json:"bestV6"`
-	Rows            []CandidateRow `json:"rows"`
-	Selected        []string       `json:"selected"`
-	RankedBySpeed   bool           `json:"rankedBySpeed"`
-	DynamicV6       int            `json:"dynamicV6"`
-	DynamicV4       int            `json:"dynamicV4"`
-	TotalCandidates int            `json:"totalCandidates"`
-	AliveCandidates int            `json:"aliveCandidates"`
-	Reason          string         `json:"reason"` // "" / 无可用 / 当前模式跳过
-	SpeedTested     bool           `json:"speedTested"`
-	TriedSpeed      bool           `json:"triedSpeed"`
+	Domain            string         `json:"domain"`
+	Role              string         `json:"role"`
+	Best              string         `json:"best"`
+	BestV4            string         `json:"bestV4"`
+	BestV6            string         `json:"bestV6"`
+	Rows              []CandidateRow `json:"rows"`
+	Selected          []string       `json:"selected"`
+	RankedBySpeed     bool           `json:"rankedBySpeed"`
+	RankedByStability bool           `json:"rankedByStability"`
+	DynamicV6         int            `json:"dynamicV6"`
+	DynamicV4         int            `json:"dynamicV4"`
+	TotalCandidates   int            `json:"totalCandidates"`
+	AliveCandidates   int            `json:"aliveCandidates"`
+	Reason            string         `json:"reason"` // "" / 无可用 / 当前模式跳过
+	SpeedTested       bool           `json:"speedTested"`
+	TriedSpeed        bool           `json:"triedSpeed"`
 }
 
 // ScanRequest 是界面发起检测时传入的参数。
@@ -261,7 +266,45 @@ func (e *Engine) writeRecommended(results []DomainResult, mode string) bool {
 
 type prepInfo struct {
 	dns4, dns6, dynV6, dynV4 []string
+	sys4, sys6               []string
 }
+
+// domainLog 缓冲单个域名的检测日志，域名检测结束后整块输出，避免并发检测时日志交错。
+type domainLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (b *domainLog) logf(format string, args ...any) {
+	b.mu.Lock()
+	b.lines = append(b.lines, fmt.Sprintf(format, args...))
+	b.mu.Unlock()
+}
+
+func (b *domainLog) flush(e *Engine, mu *sync.Mutex) {
+	b.mu.Lock()
+	lines := b.lines
+	b.lines = nil
+	b.mu.Unlock()
+	if len(lines) == 0 {
+		return
+	}
+	mu.Lock()
+	for _, line := range lines {
+		e.logf("%s", line)
+	}
+	mu.Unlock()
+}
+
+type domainOutcome struct {
+	info   DomainResult
+	target *SpeedTarget
+	asset  *AssetInfo
+	err    error
+}
+
+// errScanCancelled 是用户取消检测时返回的统一错误（界面按“取消”文案识别）。
+var errScanCancelled = errors.New("检测已取消")
 
 // Scan 执行检测：收集候选、预检、证书校验、完整延迟、云端测速、筛选并写出推荐清单。
 func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
@@ -317,424 +360,140 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 	// ---- 1. 并行准备所有域名的 DNS / 动态发现 ----
 	e.emitProgress("prepare", "", 0, total, 3, fmt.Sprintf("正在解析 %d 个域名的候选地址…", total))
 	if v6OK {
-		e.edgeoneV6Pool()
+		e.edgeoneV6PoolContext(ctx)
 	}
 	if ctx.Err() != nil {
-		return nil, errors.New("检测已取消")
+		return nil, errScanCancelled
 	}
 	prep := make([]prepInfo, total)
-	parallelFor(total, 4, func(i int) {
+	parallelForCtx(ctx, total, ScanPrepareWorkers, func(i int) {
+		if ctx.Err() != nil {
+			return
+		}
 		domain := domains[i].Domain
 		var p prepInfo
-		p.dns4 = e.resolveIPs(domain, 4)
-		if v6OK {
-			p.dns6 = e.resolveIPs(domain, 6)
-		}
-		if strings.EqualFold(domain, "cloud.nikke-kr.com") {
-			if v6OK {
-				p.dynV6 = e.discoverCloudfrontV6(domain, 4)
+		// DNS 解析与动态边缘发现互不依赖，并行执行，缩短单个域名的准备耗时。
+		var resolveWG sync.WaitGroup
+		resolveWG.Add(1)
+		go func() {
+			defer resolveWG.Done()
+			if ctx.Err() != nil {
+				return
 			}
-			p.dynV4 = e.discoverCloudfrontV4(domain, 6)
+			p.dns4 = e.resolveIPsContext(ctx, domain, 4)
+			if ctx.Err() != nil {
+				return
+			}
+			p.sys4 = e.systemIPsContext(ctx, domain, 4)
+			if v6OK {
+				if ctx.Err() != nil {
+					return
+				}
+				p.dns6 = e.resolveIPsContext(ctx, domain, 6)
+				if ctx.Err() != nil {
+					return
+				}
+				p.sys6 = e.systemIPsContext(ctx, domain, 6)
+			}
+		}()
+		if strings.EqualFold(domain, "cloud.nikke-kr.com") {
+			// CloudFront 的 v4 / v6 动态发现互不依赖，并行执行。
+			var wg sync.WaitGroup
+			if v6OK {
+				wg.Add(1)
+				go func() { defer wg.Done(); p.dynV6 = e.discoverCloudfrontV6Context(ctx, domain, 4) }()
+			}
+			wg.Add(1)
+			go func() { defer wg.Done(); p.dynV4 = e.discoverCloudfrontV4Context(ctx, domain, 6) }()
+			wg.Wait()
 		} else if v6OK && isEdgeOneDomain(domain) {
-			p.dynV6 = e.discoverEdgeOneV6(domain, 4)
+			p.dynV6 = e.discoverEdgeOneV6Context(ctx, domain, 4)
 		}
+		resolveWG.Wait()
 		prep[i] = p
 	})
 	if ctx.Err() != nil {
-		return nil, errors.New("检测已取消")
+		return nil, errScanCancelled
 	}
 	e.emitProgress("scan", "", 0, total, 20, "候选地址就绪，开始逐域名测速与证书校验")
 
-	// ---- 2. 逐域名检测 ----
-	for idx, item := range domains {
+	// ---- 2. 并行检测各域名 ----
+	// 域名之间互不依赖；每个域名的日志先写入独立缓冲，完成后再整块输出，
+	// 既并发执行又保持日志按域名成组可读。
+	outcomes := make([]domainOutcome, total)
+	var logMu sync.Mutex
+	var progressMu sync.Mutex
+	completed := 0
+	percentLocked := func() int {
+		if total <= 0 {
+			return 20
+		}
+		return 20 + 75*completed/total
+	}
+	parallelForCtx(ctx, total, ScanWorkers, func(idx int) {
 		if ctx.Err() != nil {
-			return nil, errors.New("检测已取消")
+			return
 		}
+		item := domains[idx]
 		domain := item.Domain
-		role := item.Role
-		needSpd := item.NeedSpd
-		isCloud := strings.EqualFold(domain, "cloud.nikke-kr.com")
-		wantCloudSpeed := req.Speed && needSpd && isCloud
-		basePercent := 20
-		endPercent := 20
-		span := 75
-		if total > 0 {
-			basePercent = 20 + span*idx/total
-			endPercent = 20 + span*(idx+1)/total
+		var dlog domainLog
+		progressMu.Lock()
+		startPct := percentLocked()
+		startIdx := completed + 1
+		if startIdx > total {
+			startIdx = total
 		}
-		// 当前域名内部的测速子阶段落在该域名的进度区间中点，保证进度只增不减。
-		speedPercent := basePercent + (endPercent-basePercent)/2
-		e.emitProgress("scan", domain, idx+1, total, basePercent, fmt.Sprintf("正在检测 %s", domain))
-		e.logf("")
-		e.logf("[%d/%d] %s  (%s)", idx+1, total, domain, role)
-
-		p := prep[idx]
-		systemAll := map[string]bool{}
-		for _, ip := range systemIPs(domain, 4) {
-			systemAll[ip] = true
-		}
-		if v6OK {
-			for _, ip := range systemIPs(domain, 6) {
-				systemAll[ip] = true
+		progressMu.Unlock()
+		e.emitProgress("scan", domain, startIdx, total, startPct, fmt.Sprintf("正在检测 %s", domain))
+		dlog.logf("")
+		dlog.logf("[%d/%d] %s  (%s)", idx+1, total, domain, item.Role)
+		out := e.scanDomain(ctx, item, prep[idx], req, mode, v6OK, &dlog, func(phase, msg string) {
+			if ctx.Err() != nil {
+				return
 			}
-		}
-		hostsIPList := e.hostsIPs(domain)
-		hostsSet := map[string]bool{}
-		for _, ip := range hostsIPList {
-			hostsSet[ip] = true
-		}
-		familyLabel := "EdgeOne"
-		if isCloud {
-			familyLabel = "CloudFront"
-		} else if !isEdgeOneDomain(domain) {
-			familyLabel = ""
-		}
-		dynV6 := p.dynV6
-		if v6OK {
-			if len(dynV6) > 0 {
-				e.logf("      动态发现 %d 条 %s IPv6（已过证书校验）", len(dynV6), familyLabel)
-			} else {
-				dynV6 = []string{}
-				for _, x := range BuiltinV6Seeds[domain] {
-					if IPIsUsable(x) {
-						dynV6 = append(dynV6, NormIP(x))
-					}
-				}
-				if len(dynV6) > 0 {
-					e.logf("      动态发现失败，改用内置 %d 条 %s IPv6", len(dynV6), familyLabel)
-				} else if familyLabel == "EdgeOne" {
-					e.logf("      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测")
-				}
-			}
-		} else {
-			dynV6 = []string{}
-		}
-		dynV4 := p.dynV4
-		if len(dynV4) > 0 {
-			e.logf("      动态发现 %d 条 AWS CloudFront IPv4（已过证书校验）", len(dynV4))
-		}
-
-		type candSrc struct {
-			ip     string
-			source string
-		}
-		rawCands := []candSrc{}
-		addRaw := func(ips []string, src string) {
-			for _, ip := range ips {
-				rawCands = append(rawCands, candSrc{ip, src})
-			}
-		}
-		addRaw(p.dns4, "system_dns")
-		if v6OK {
-			addRaw(p.dns6, "system_dns")
-		}
-		for _, ip := range hostsIPList {
-			rawCands = append(rawCands, candSrc{ip, "hosts"})
-		}
-		addRaw(Seeds[domain], "seed")
-		if v6OK {
-			addRaw(e.v6Seeds[domain], "v6seed")
-			addRaw(dynV6, "dynamic_v6")
-		}
-		addRaw(dynV4, "dynamic_v4")
-
-		cands := []string{}
-		sources := map[string][]string{}
-		for _, rc := range rawCands {
-			if !IPIsUsable(rc.ip) {
-				continue
-			}
-			if !v6OK && IPVersion(rc.ip) == 6 {
-				continue
-			}
-			ip := NormIP(rc.ip)
-			if !containsString(sources[ip], rc.source) {
-				sources[ip] = append(sources[ip], rc.source)
-			}
-			if !containsString(cands, ip) {
-				cands = append(cands, ip)
-			}
-		}
-		sort.SliceStable(cands, func(i, j int) bool {
-			vi, vj := IPVersion(cands[i]), IPVersion(cands[j])
-			if vi != vj {
-				return vi < vj
-			}
-			return cands[i] < cands[j]
+			progressMu.Lock()
+			pct := percentLocked()
+			cur := completed
+			progressMu.Unlock()
+			e.emitProgress(phase, domain, cur, total, pct, msg)
 		})
-
-		// 短超时预检
-		quick := make(map[string]*int, len(cands))
-		quickSlice := make([]*int, len(cands))
-		parallelFor(len(cands), 12, func(i int) {
-			quickSlice[i] = e.quickTCP(cands[i])
-		})
-		for i, ip := range cands {
-			quick[ip] = quickSlice[i]
+		outcomes[idx] = out
+		dlog.flush(e, &logMu)
+		progressMu.Lock()
+		completed++
+		pct := percentLocked()
+		doneCount := completed
+		progressMu.Unlock()
+		if ctx.Err() == nil {
+			e.emitProgress("scan", domain, doneCount, total, pct, fmt.Sprintf("%s 检测完成", domain))
 		}
-		alive := []string{}
-		for _, ip := range cands {
-			if quick[ip] != nil {
-				alive = append(alive, ip)
+	})
+	if ctx.Err() != nil {
+		return nil, errScanCancelled
+	}
+	for i := range outcomes {
+		if outcomes[i].err != nil {
+			if ctx.Err() != nil {
+				return nil, errScanCancelled
 			}
+			return nil, outcomes[i].err
 		}
-		checkIPs := []string{}
-		for _, fam := range []int{4, 6} {
-			famIPs := []string{}
-			for _, ip := range alive {
-				if IPVersion(ip) == fam {
-					famIPs = append(famIPs, ip)
-				}
-			}
-			sort.SliceStable(famIPs, func(i, j int) bool { return *quick[famIPs[i]] < *quick[famIPs[j]] })
-			if len(famIPs) > MaxCheckPerFamily {
-				famIPs = famIPs[:MaxCheckPerFamily]
-			}
-			checkIPs = append(checkIPs, famIPs...)
+	}
+	// 按域名配置顺序汇总结果，保证推荐清单顺序稳定。
+	for i := range outcomes {
+		res.Results = append(res.Results, outcomes[i].info)
+		if outcomes[i].target != nil {
+			res.Target = outcomes[i].target
 		}
-		checkSet := map[string]bool{}
-		for _, ip := range checkIPs {
-			checkSet[ip] = true
-		}
-		if len(checkIPs) < len(alive) {
-			e.logf("      预检通过 %d 条，按族取最快 %d 条做详细检测", len(alive), len(checkIPs))
-		}
-
-		certMap := map[string]CertResult{}
-		latMap := map[string]*int{}
-		if len(checkIPs) > 0 {
-			certSlice := make([]CertResult, len(checkIPs))
-			parallelFor(len(checkIPs), 12, func(i int) {
-				certSlice[i] = e.certCheck(checkIPs[i], domain)
-			})
-			for i, ip := range checkIPs {
-				certMap[ip] = certSlice[i]
-				latMap[ip] = quick[ip]
-			}
-			okAlive := []string{}
-			for _, ip := range checkIPs {
-				if certMap[ip].OK {
-					okAlive = append(okAlive, ip)
-				}
-			}
-			sort.SliceStable(okAlive, func(i, j int) bool { return *quick[okAlive[i]] < *quick[okAlive[j]] })
-			fullIPs := okAlive
-			if len(fullIPs) > LatencyTopN {
-				fullIPs = fullIPs[:LatencyTopN]
-			}
-			fullSlice := make([]*int, len(fullIPs))
-			parallelFor(len(fullIPs), 4, func(i int) {
-				fullSlice[i] = e.tcpMsCached(fullIPs[i])
-			})
-			for i, ip := range fullIPs {
-				latMap[ip] = fullSlice[i]
-			}
-		}
-
-		rowPtrs := []*CandidateRow{}
-		for _, ip := range cands {
-			if quick[ip] == nil {
-				continue
-			}
-			if !checkSet[ip] {
-				continue
-			}
-			ms := latMap[ip]
-			if ms == nil {
-				continue
-			}
-			cr, has := certMap[ip]
-			if !has {
-				cr = CertResult{Text: "失败", State: "fail"}
-			}
-			row := &CandidateRow{
-				IP: ip, Family: IPVersion(ip), MS: ms,
-				Cert: cr.State, CertText: cr.Text, CertNote: cr.Note,
-				Samples: []int{}, Sources: sources[ip], QuickMS: quick[ip],
-			}
-			rowPtrs = append(rowPtrs, row)
-			marker := ""
-			if hostsSet[ip] {
-				marker = " ← hosts"
-			} else if systemAll[ip] {
-				marker = " ← 系统 DNS"
-			}
-			e.logf("      %-22s %4dms  证书%s%s %s", IPLabel(ip), *ms, cr.Text, marker, cr.Note)
-		}
-
-		// 测速样本获取放在候选地址检测之后：用该域名证书通过且延迟最低的地址
-		// 去拉取官方清单（catalog.ndb）与测速样本，避免走系统 DNS 解析到的慢地址。
-		var chanTarget *SpeedTarget
-		if wantCloudSpeed {
-			e.emitProgress("target", domain, idx+1, total, speedPercent, "正在用最快地址获取测速样本…")
-			target, asset, err := e.pickSpeedTarget(fastestCertIPs(rowPtrs))
-			if err != nil {
-				return nil, err
-			}
-			res.Target, res.AssetInfo = target, asset
-			e.emit("engine:target", map[string]any{"target": target, "assetInfo": asset})
-			chanTarget = target
-			if chanTarget == nil {
-				e.logf("      （没有 cloud 大文件路径，按延迟 + 证书选）")
-			}
-		}
-
-		// 下载测速两段式：256KB 粗测 → 2MB×2 单线程 + 4 线程聚合
-		speedTested := false
-		if chanTarget != nil {
-			goodRows := []*CandidateRow{}
-			for _, r := range rowPtrs {
-				if r.Cert == "ok" && r.MS != nil {
-					goodRows = append(goodRows, r)
-				}
-			}
-			seedIPs := map[string]bool{}
-			if s := Seeds[domain]; len(s) > 0 {
-				seedIPs[s[0]] = true
-			}
-			speedRows := speedPrecheckRows(goodRows, seedIPs)
-			quickSpeed := []*CandidateRow{}
-			for _, row := range speedRows {
-				if ctx.Err() != nil {
-					return nil, errors.New("检测已取消")
-				}
-				if kbps := downloadOnce(row.IP, chanTarget.Host, chanTarget.Path, QuickSpeedBytes); kbps != nil {
-					row.Kbps = kbps
-					quickSpeed = append(quickSpeed, row)
-				}
-			}
-			sort.SliceStable(quickSpeed, func(i, j int) bool { return kbpsOf(quickSpeed[i]) > kbpsOf(quickSpeed[j]) })
-
-			finalRows := []*CandidateRow{}
-			top := quickSpeed
-			if len(top) > SpeedFullTopN {
-				top = top[:SpeedFullTopN]
-			}
-			finalRows = append(finalRows, top...)
-			for _, fam := range []int{4, 6} {
-				for _, row := range quickSpeed {
-					if row.Family == fam {
-						if !containsRow(finalRows, row) {
-							finalRows = append(finalRows, row)
-						}
-						break
-					}
-				}
-			}
-			for _, row := range quickSpeed {
-				if seedIPs[row.IP] && !containsRow(finalRows, row) {
-					finalRows = append(finalRows, row)
-				}
-			}
-			for _, row := range finalRows {
-				if ctx.Err() != nil {
-					return nil, errors.New("检测已取消")
-				}
-				e.emitProgress("speed", domain, idx+1, total, speedPercent, fmt.Sprintf("正在测速 %s", IPLabel(row.IP)))
-				kbps, samples := downloadKbps(row.IP, chanTarget.Host, chanTarget.Path)
-				row.Kbps, row.Samples = kbps, samples
-				multi, okThreads := downloadMulti(row.IP, chanTarget.Host, chanTarget.Path, SpeedThreads, SpeedThreadBytes)
-				row.MultiKbps, row.MultiThreads = multi, okThreads
-				if kbps != nil || multi != nil {
-					speedTested = true
-					single := "失败"
-					if kbps != nil {
-						single = strconv.Itoa(*kbps) + " KB/s"
-					}
-					multiTxt := "失败"
-					if multi != nil {
-						multiTxt = strconv.Itoa(*multi) + " KB/s"
-					}
-					e.logf("      %-22s  单线程 %s / %d线程 %s", IPLabel(row.IP), single, okThreads, multiTxt)
-				}
-			}
-			if !chanTarget.Reliable {
-				e.logf("      （参考样本不参与排序，最终按延迟 + 证书排序）")
-			}
-		}
-
-		// 选出最优
-		good := []*CandidateRow{}
-		for _, r := range rowPtrs {
-			if r.Cert == "ok" && r.MS != nil {
-				good = append(good, r)
-			}
-		}
-		useSpeed := chanTarget != nil && chanTarget.Reliable
-		if useSpeed {
-			hasSpeed := false
-			for _, r := range good {
-				if r.MultiKbps != nil || r.Kbps != nil {
-					hasSpeed = true
-					break
-				}
-			}
-			useSpeed = useSpeed && hasSpeed
-		}
-		if req.Speed && useSpeed {
-			rankGoodRows(good)
-		} else {
-			sort.SliceStable(good, func(i, j int) bool { return msOf(good[i]) < msOf(good[j]) })
-		}
-		info := DomainResult{
-			Domain: domain, Role: role, Rows: make([]CandidateRow, 0, len(rowPtrs)),
-			DynamicV6: len(p.dynV6), DynamicV4: len(p.dynV4),
-			TotalCandidates: len(cands), AliveCandidates: len(alive),
-			RankedBySpeed: useSpeed, SpeedTested: speedTested, TriedSpeed: chanTarget != nil,
-		}
-		if len(good) > 0 {
-			info.Best = good[0].IP
-		}
-		for _, r := range good {
-			if r.Family == 4 && info.BestV4 == "" {
-				info.BestV4 = r.IP
-			}
-			if r.Family == 6 && info.BestV6 == "" {
-				info.BestV6 = r.IP
-			}
-		}
-		rowsOut := make([]CandidateRow, 0, len(rowPtrs))
-		for _, r := range rowPtrs {
-			rowsOut = append(rowsOut, *r)
-		}
-		info.Rows = rowsOut
-		info.Selected = selectedIPs(&info, mode)
-		if len(info.Selected) > 0 {
-			labels := make([]string, 0, len(info.Selected))
-			for _, ip := range info.Selected {
-				labels = append(labels, IPLabel(ip))
-			}
-			e.logf("      → 选中 %s", strings.Join(labels, " + "))
-			if req.Speed && useSpeed {
-				anyMulti := false
-				for _, r := range good {
-					if r.MultiKbps != nil {
-						anyMulti = true
-						break
-					}
-				}
-				if anyMulti {
-					e.logf("        （按多线程聚合吞吐排序，单线程作次关键字）")
-				}
-			}
-			if mode == "auto" && info.BestV4 != "" && info.BestV6 != "" {
-				e.logf("        （v4 / v6 都有可用节点，按实测结果选了其中一个；双栈模式可同时写两行）")
-			}
-		} else if len(good) > 0 {
-			info.Reason = "当前模式跳过"
-			e.logf("      → 当前模式（%s）下没有可用地址；已找到：%s", IPModeLabels[mode], IPLabel(good[0].IP))
-		} else {
-			info.Reason = "无可用"
-			e.logf("      → 没有可用 IP（证书全不符或连不上）")
-		}
-		res.Results = append(res.Results, info)
-		e.emit("engine:domain", info)
-		if total > 0 {
-			e.emitProgress("scan", domain, idx+1, total, endPercent, fmt.Sprintf("%s 检测完成", domain))
+		if outcomes[i].asset != nil {
+			res.AssetInfo = outcomes[i].asset
 		}
 	}
 
 	// ---- 3. 汇总与推荐清单 ----
+	if ctx.Err() != nil {
+		return nil, errScanCancelled
+	}
 	res.Entries = recommendedEntries(res.Results, mode)
 	for i := range res.Results {
 		if len(res.Results[i].Selected) == 0 {
@@ -751,4 +510,458 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 	}
 	e.emitProgress("done", "", total, total, 100, res.Message)
 	return res, nil
+}
+
+// scanDomain 检测单个域名：候选预检、证书校验、完整延迟；cloud 域名再执行测速与排序。
+func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req ScanRequest, mode string, v6OK bool, dlog *domainLog, progress func(phase, msg string)) domainOutcome {
+	if ctx.Err() != nil {
+		return domainOutcome{err: errScanCancelled}
+	}
+	domain := item.Domain
+	role := item.Role
+	needSpd := item.NeedSpd
+	isCloud := strings.EqualFold(domain, "cloud.nikke-kr.com")
+	isGateway := IsGatewayDomain(domain)
+	wantCloudSpeed := req.Speed && needSpd && isCloud
+	systemAll := map[string]bool{}
+	for _, ip := range p.sys4 {
+		systemAll[ip] = true
+	}
+	if v6OK {
+		for _, ip := range p.sys6 {
+			systemAll[ip] = true
+		}
+	}
+	hostsIPList := e.hostsIPs(domain)
+	hostsSet := map[string]bool{}
+	for _, ip := range hostsIPList {
+		hostsSet[ip] = true
+	}
+	familyLabel := "EdgeOne"
+	if isCloud {
+		familyLabel = "CloudFront"
+	} else if !isEdgeOneDomain(domain) {
+		familyLabel = ""
+	}
+	dynV6 := p.dynV6
+	if v6OK {
+		if len(dynV6) > 0 {
+			dlog.logf("      动态发现 %d 条 %s IPv6（已过证书校验）", len(dynV6), familyLabel)
+		} else {
+			dynV6 = []string{}
+			for _, x := range BuiltinV6Seeds[domain] {
+				if IPIsUsable(x) {
+					dynV6 = append(dynV6, NormIP(x))
+				}
+			}
+			if len(dynV6) > 0 {
+				dlog.logf("      动态发现失败，改用内置 %d 条 %s IPv6", len(dynV6), familyLabel)
+			} else if familyLabel == "EdgeOne" {
+				dlog.logf("      没有匹配该域名的 EdgeOne IPv6 候选，仍按 IPv4 检测")
+			}
+		}
+	} else {
+		dynV6 = []string{}
+	}
+	dynV4 := p.dynV4
+	if len(dynV4) > 0 {
+		dlog.logf("      动态发现 %d 条 AWS CloudFront IPv4（已过证书校验）", len(dynV4))
+	}
+
+	type candSrc struct {
+		ip     string
+		source string
+	}
+	rawCands := []candSrc{}
+	addRaw := func(ips []string, src string) {
+		for _, ip := range ips {
+			rawCands = append(rawCands, candSrc{ip, src})
+		}
+	}
+	addRaw(p.dns4, "system_dns")
+	if v6OK {
+		addRaw(p.dns6, "system_dns")
+	}
+	for _, ip := range hostsIPList {
+		rawCands = append(rawCands, candSrc{ip, "hosts"})
+	}
+	addRaw(Seeds[domain], "seed")
+	if isGateway {
+		// 联机网关同族共享种子（例如 jp-match 的 43.152.43.101 对其他区服证书也有效），
+		// 证书不符的地址会在后面的严格 TLS 校验中被淘汰。
+		addRaw(gatewaySiblingSeeds(domain), "sibling")
+	}
+	if v6OK {
+		if isGateway {
+			addRaw(e.gatewaySiblingV6Seeds(domain), "sibling")
+		} else {
+			addRaw(e.v6Seeds[domain], "v6seed")
+		}
+		addRaw(dynV6, "dynamic_v6")
+	}
+	addRaw(dynV4, "dynamic_v4")
+
+	cands := []string{}
+	sources := map[string][]string{}
+	for _, rc := range rawCands {
+		if !IPIsUsable(rc.ip) {
+			continue
+		}
+		if !v6OK && IPVersion(rc.ip) == 6 {
+			continue
+		}
+		ip := NormIP(rc.ip)
+		if !containsString(sources[ip], rc.source) {
+			sources[ip] = append(sources[ip], rc.source)
+		}
+		if !containsString(cands, ip) {
+			cands = append(cands, ip)
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		vi, vj := IPVersion(cands[i]), IPVersion(cands[j])
+		if vi != vj {
+			return vi < vj
+		}
+		return cands[i] < cands[j]
+	})
+
+	// 短超时预检
+	quick := make(map[string]*int, len(cands))
+	quickSlice := make([]*int, len(cands))
+	parallelForCtx(ctx, len(cands), minInt(len(cands), 24), func(i int) {
+		quickSlice[i] = e.quickTCPContext(ctx, cands[i])
+	})
+	if ctx.Err() != nil {
+		return domainOutcome{err: errScanCancelled}
+	}
+	for i, ip := range cands {
+		quick[ip] = quickSlice[i]
+	}
+	alive := []string{}
+	for _, ip := range cands {
+		if quick[ip] != nil {
+			alive = append(alive, ip)
+		}
+	}
+	checkIPs := []string{}
+	for _, fam := range []int{4, 6} {
+		famIPs := []string{}
+		for _, ip := range alive {
+			if IPVersion(ip) == fam {
+				famIPs = append(famIPs, ip)
+			}
+		}
+		sort.SliceStable(famIPs, func(i, j int) bool { return *quick[famIPs[i]] < *quick[famIPs[j]] })
+		if len(famIPs) > MaxCheckPerFamily {
+			famIPs = famIPs[:MaxCheckPerFamily]
+		}
+		checkIPs = append(checkIPs, famIPs...)
+	}
+	checkSet := map[string]bool{}
+	for _, ip := range checkIPs {
+		checkSet[ip] = true
+	}
+	if len(checkIPs) < len(alive) {
+		dlog.logf("      预检通过 %d 条，按族取最快 %d 条做详细检测", len(alive), len(checkIPs))
+	}
+
+	certMap := map[string]CertResult{}
+	latMap := map[string]*int{}
+	stabMap := map[string]*ProbeStats{}
+	if len(checkIPs) > 0 {
+		certSlice := make([]CertResult, len(checkIPs))
+		parallelForCtx(ctx, len(checkIPs), len(checkIPs), func(i int) {
+			certSlice[i] = e.certCheckContext(ctx, checkIPs[i], domain)
+		})
+		if ctx.Err() != nil {
+			return domainOutcome{err: errScanCancelled}
+		}
+		for i, ip := range checkIPs {
+			certMap[ip] = certSlice[i]
+			latMap[ip] = quick[ip]
+		}
+		okAlive := []string{}
+		for _, ip := range checkIPs {
+			if certMap[ip].OK {
+				okAlive = append(okAlive, ip)
+			}
+		}
+		sort.SliceStable(okAlive, func(i, j int) bool { return *quick[okAlive[i]] < *quick[okAlive[j]] })
+		if isGateway {
+			// 联机网关：对全部证书通过的候选做多次建连稳定性采样（按 IP 缓存、并发合并）。
+			stabs := make([]ProbeStats, len(okAlive))
+			parallelForCtx(ctx, len(okAlive), 4, func(i int) {
+				stabs[i] = e.stabilityCachedContext(ctx, okAlive[i])
+			})
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			for i, ip := range okAlive {
+				st := stabs[i]
+				stCopy := st
+				stabMap[ip] = &stCopy
+				if st.Samples > 0 {
+					v := st.MinMS
+					latMap[ip] = &v
+				}
+			}
+		} else {
+			fullIPs := okAlive
+			if len(fullIPs) > LatencyTopN {
+				fullIPs = fullIPs[:LatencyTopN]
+			}
+			fullSlice := make([]*int, len(fullIPs))
+			parallelForCtx(ctx, len(fullIPs), len(fullIPs), func(i int) {
+				fullSlice[i] = e.tcpMsCachedContext(ctx, fullIPs[i])
+			})
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			for i, ip := range fullIPs {
+				latMap[ip] = fullSlice[i]
+			}
+		}
+	}
+
+	rowPtrs := []*CandidateRow{}
+	for _, ip := range cands {
+		if quick[ip] == nil {
+			continue
+		}
+		if !checkSet[ip] {
+			continue
+		}
+		ms := latMap[ip]
+		if ms == nil {
+			continue
+		}
+		cr, has := certMap[ip]
+		if !has {
+			cr = CertResult{Text: "失败", State: "fail"}
+		}
+		row := &CandidateRow{
+			IP: ip, Family: IPVersion(ip), MS: ms,
+			Cert: cr.State, CertText: cr.Text, CertNote: cr.Note,
+			Samples: []int{}, Sources: sources[ip], QuickMS: quick[ip], Stats: stabMap[ip],
+		}
+		rowPtrs = append(rowPtrs, row)
+		marker := ""
+		if hostsSet[ip] {
+			marker = " ← hosts"
+		} else if systemAll[ip] {
+			marker = " ← 系统 DNS"
+		}
+		if st := stabMap[ip]; st != nil {
+			if st.Samples > 0 {
+				dlog.logf("      %-22s 最小 %4dms 平均 %4dms P95 %4dms 抖动 %3dms 重传 %d/%d  证书%s%s %s",
+					IPLabel(ip), st.MinMS, st.AvgMS, st.P95MS, st.JitterMS, st.Spikes, st.Samples+st.Fails, cr.Text, marker, cr.Note)
+			} else {
+				dlog.logf("      %-22s 稳定性采样全部失败（%d 次）  证书%s%s %s",
+					IPLabel(ip), st.Fails, cr.Text, marker, cr.Note)
+			}
+		} else {
+			dlog.logf("      %-22s %4dms  证书%s%s %s", IPLabel(ip), *ms, cr.Text, marker, cr.Note)
+		}
+	}
+
+	// 测速样本获取放在候选地址检测之后：用该域名证书通过且延迟最低的地址
+	// 去拉取官方清单（catalog.ndb）与测速样本，避免走系统 DNS 解析到的慢地址。
+	var chanTarget *SpeedTarget
+	var assetInfo *AssetInfo
+	if wantCloudSpeed {
+		if ctx.Err() != nil {
+			return domainOutcome{err: errScanCancelled}
+		}
+		progress("target", "正在用最快地址获取测速样本…")
+		target, asset, err := e.pickSpeedTargetContext(ctx, fastestCertIPs(rowPtrs), dlog.logf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			return domainOutcome{err: err}
+		}
+		if ctx.Err() != nil {
+			return domainOutcome{err: errScanCancelled}
+		}
+		assetInfo = asset
+		e.emit("engine:target", map[string]any{"target": target, "assetInfo": asset})
+		chanTarget = target
+		if chanTarget == nil {
+			dlog.logf("      （没有 cloud 大文件路径，按延迟 + 证书选）")
+		}
+	}
+
+	// 下载测速两段式：256KB 粗测 → 2MB×2 单线程 + 4 线程聚合
+	speedTested := false
+	if chanTarget != nil {
+		goodRows := []*CandidateRow{}
+		for _, r := range rowPtrs {
+			if r.Cert == "ok" && r.MS != nil {
+				goodRows = append(goodRows, r)
+			}
+		}
+		seedIPs := map[string]bool{}
+		if s := Seeds[domain]; len(s) > 0 {
+			seedIPs[s[0]] = true
+		}
+		speedRows := speedPrecheckRows(goodRows, seedIPs)
+		// 256KB 粗测各候选互不依赖，并行执行后再按吞吐排序。
+		quickSlice := make([]*int, len(speedRows))
+		parallelForCtx(ctx, len(speedRows), SpeedPrecheckWorkers, func(i int) {
+			quickSlice[i] = downloadOnceContext(ctx, speedRows[i].IP, chanTarget.Host, chanTarget.Path, QuickSpeedBytes)
+		})
+		if ctx.Err() != nil {
+			return domainOutcome{err: errScanCancelled}
+		}
+		quickSpeed := []*CandidateRow{}
+		for i, row := range speedRows {
+			if kbps := quickSlice[i]; kbps != nil {
+				row.Kbps = kbps
+				quickSpeed = append(quickSpeed, row)
+			}
+		}
+		sort.SliceStable(quickSpeed, func(i, j int) bool { return kbpsOf(quickSpeed[i]) > kbpsOf(quickSpeed[j]) })
+
+		finalRows := []*CandidateRow{}
+		top := quickSpeed
+		if len(top) > SpeedFullTopN {
+			top = top[:SpeedFullTopN]
+		}
+		finalRows = append(finalRows, top...)
+		for _, fam := range []int{4, 6} {
+			for _, row := range quickSpeed {
+				if row.Family == fam {
+					if !containsRow(finalRows, row) {
+						finalRows = append(finalRows, row)
+					}
+					break
+				}
+			}
+		}
+		for _, row := range quickSpeed {
+			if seedIPs[row.IP] && !containsRow(finalRows, row) {
+				finalRows = append(finalRows, row)
+			}
+		}
+		for _, row := range finalRows {
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			progress("speed", fmt.Sprintf("正在测速 %s", IPLabel(row.IP)))
+			kbps, samples := downloadKbpsContext(ctx, row.IP, chanTarget.Host, chanTarget.Path)
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			multi, okThreads := downloadMultiContext(ctx, row.IP, chanTarget.Host, chanTarget.Path, SpeedThreads, SpeedThreadBytes)
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			row.Kbps, row.Samples = kbps, samples
+			row.MultiKbps, row.MultiThreads = multi, okThreads
+			if kbps != nil || multi != nil {
+				speedTested = true
+				single := "失败"
+				if kbps != nil {
+					single = strconv.Itoa(*kbps) + " KB/s"
+				}
+				multiTxt := "失败"
+				if multi != nil {
+					multiTxt = strconv.Itoa(*multi) + " KB/s"
+				}
+				dlog.logf("      %-22s  单线程 %s / %d线程 %s", IPLabel(row.IP), single, okThreads, multiTxt)
+			}
+		}
+		if !chanTarget.Reliable {
+			dlog.logf("      （参考样本不参与排序，最终按延迟 + 证书排序）")
+		}
+	}
+
+	// 选出最优
+	if ctx.Err() != nil {
+		return domainOutcome{err: errScanCancelled}
+	}
+	good := []*CandidateRow{}
+	for _, r := range rowPtrs {
+		if r.Cert == "ok" && r.MS != nil {
+			good = append(good, r)
+		}
+	}
+	useSpeed := chanTarget != nil && chanTarget.Reliable
+	if useSpeed {
+		hasSpeed := false
+		for _, r := range good {
+			if r.MultiKbps != nil || r.Kbps != nil {
+				hasSpeed = true
+				break
+			}
+		}
+		useSpeed = useSpeed && hasSpeed
+	}
+	rankedByStability := false
+	if req.Speed && useSpeed {
+		rankGoodRows(good)
+	} else if isGateway {
+		rankStableRows(good)
+		rankedByStability = true
+	} else {
+		sort.SliceStable(good, func(i, j int) bool { return msOf(good[i]) < msOf(good[j]) })
+	}
+	info := DomainResult{
+		Domain: domain, Role: role, Rows: make([]CandidateRow, 0, len(rowPtrs)),
+		DynamicV6: len(p.dynV6), DynamicV4: len(p.dynV4),
+		TotalCandidates: len(cands), AliveCandidates: len(alive),
+		RankedBySpeed: useSpeed, RankedByStability: rankedByStability,
+		SpeedTested: speedTested, TriedSpeed: chanTarget != nil,
+	}
+	if len(good) > 0 {
+		info.Best = good[0].IP
+	}
+	for _, r := range good {
+		if r.Family == 4 && info.BestV4 == "" {
+			info.BestV4 = r.IP
+		}
+		if r.Family == 6 && info.BestV6 == "" {
+			info.BestV6 = r.IP
+		}
+	}
+	rowsOut := make([]CandidateRow, 0, len(rowPtrs))
+	for _, r := range rowPtrs {
+		rowsOut = append(rowsOut, *r)
+	}
+	info.Rows = rowsOut
+	info.Selected = selectedIPs(&info, mode)
+	if len(info.Selected) > 0 {
+		labels := make([]string, 0, len(info.Selected))
+		for _, ip := range info.Selected {
+			labels = append(labels, IPLabel(ip))
+		}
+		dlog.logf("      → 选中 %s", strings.Join(labels, " + "))
+		if req.Speed && useSpeed {
+			anyMulti := false
+			for _, r := range good {
+				if r.MultiKbps != nil {
+					anyMulti = true
+					break
+				}
+			}
+			if anyMulti {
+				dlog.logf("        （按多线程聚合吞吐排序，单线程作次关键字）")
+			}
+		}
+		if mode == "auto" && info.BestV4 != "" && info.BestV6 != "" {
+			dlog.logf("        （v4 / v6 都有可用节点，按实测结果选了其中一个；双栈模式可同时写两行）")
+		}
+		if rankedByStability {
+			dlog.logf("        （联机网关按稳定性排序：P95 + 抖动 + 重传尖峰，失败额外惩罚）")
+		}
+	} else if len(good) > 0 {
+		info.Reason = "当前模式跳过"
+		dlog.logf("      → 当前模式（%s）下没有可用地址；已找到：%s", IPModeLabels[mode], IPLabel(good[0].IP))
+	} else {
+		info.Reason = "无可用"
+		dlog.logf("      → 没有可用 IP（证书全不符或连不上）")
+	}
+	e.emit("engine:domain", info)
+	return domainOutcome{info: info, target: chanTarget, asset: assetInfo}
 }
