@@ -35,7 +35,7 @@ const ENTRIES = [
 ];
 
 const ST = {
-  version: '1.2.0', mode: 'auto', domains: DOMAINS,
+  version: '1.3.0', mode: 'auto', domains: DOMAINS,
   entries: ENTRIES,
   recommendedText: '# 注释行\n43.174.12.42 nikke-jp.com\n',
   recommendedTime: '2026-12-16 18:02:11', hasRecommended: true,
