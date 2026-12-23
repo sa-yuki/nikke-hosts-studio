@@ -347,6 +347,27 @@ func TestSpeedPrecheckRows(t *testing.T) {
 	}
 }
 
+func TestFinalSpeedRows(t *testing.T) {
+	i := func(v int) *int { return &v }
+	quick := []*CandidateRow{
+		{IP: "v4-1", Family: 4, Kbps: i(900)},
+		{IP: "v4-2", Family: 4, Kbps: i(800)},
+		{IP: "v4-3", Family: 4, Kbps: i(700)},
+		{IP: "v4-4", Family: 4, Kbps: i(600)},
+		{IP: "v4-5", Family: 4, Kbps: i(500)},
+		{IP: "v6-1", Family: 6, Kbps: i(100)},
+	}
+	got := finalSpeedRows(quick, map[string]bool{"v4-5": true})
+	want := []string{"v4-1", "v4-2", "v4-3", "v4-4", "v6-1", "v4-5"}
+	ips := make([]string, 0, len(got))
+	for _, r := range got {
+		ips = append(ips, r.IP)
+	}
+	if strings.Join(ips, ",") != strings.Join(want, ",") {
+		t.Fatalf("finalSpeedRows=%v want %v", ips, want)
+	}
+}
+
 func TestIsBigFileAndCoreMatch(t *testing.T) {
 	if !isBigFile("/a/b/catalog.ndb") || !isBigFile("/x/chunk/e960.pak") || isBigFile("/latest-659.txt") || isBigFile("/a/config.json") {
 		t.Errorf("isBigFile mismatch")
@@ -548,6 +569,33 @@ func TestNKDBDecryptFixture(t *testing.T) {
 	}
 	if _, _, err := decryptNKDB([]byte("XXXX"+string(make([]byte, 40))), 1); err == nil {
 		t.Errorf("bad magic should fail")
+	}
+}
+
+func TestCatalogPakNamesReadsLocalOnly(t *testing.T) {
+	e, paths, _ := testEngine(t)
+	t.Setenv("LOCALAPPDATA", t.TempDir()) // 隔离本机游戏安装目录，保证只读测试目录
+	if names := e.catalogPakNames(); len(names) != 0 {
+		t.Fatalf("expected no names without local catalog, got %v", names)
+	}
+	if _, err := os.Stat(paths.CatalogFile); !os.IsNotExist(err) {
+		t.Fatalf("catalogPakNames must not download catalog.ndb: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString("TktEQgAAAAEwMTIzNDU2Nzg5YWJjZGVmAAEAAAAAAAIAAAAsAAAAXwAAAHNBo68IBdANAX3KG1jvUUgImSL+cMIt/nEeUOQWsLFcWGE/CiBEAgb9YmAWjT2N6EHueHcFVQuWM6Y9pAn742gpHkQShDteqQ==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.CatalogFile, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"00000000000000000000000000000000.pak",
+		"00000001000000000000000000000000.pak",
+		"00000002000000000000000000000000.pak",
+		"00000003000000000000000000000000.pak",
+	}
+	if got := e.catalogPakNames(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("names=%v want=%v", got, want)
 	}
 }
 

@@ -1146,48 +1146,11 @@ func (e *Engine) catalogNdbPaths() []string {
 	return out
 }
 
-// downloadLatestCatalog 下载最新 catalog.ndb 到 dest（原子写入）。
-func (e *Engine) downloadLatestCatalog(lookup *versionLookup, dest string, timeout time.Duration, catalogPathOverride string) bool {
-	if lookup == nil {
-		lookup = newVersionLookup(e, 8*time.Second)
-	}
-	ctx := lookup.context()
-	if ctx.Err() != nil {
-		return false
-	}
-	url := catalogPathOverride
-	if url != "" {
-		url = CloudOrigin + catalogPathOverride
-	} else {
-		res := e.verifiedCatalog(lookup)
-		if res == nil {
-			return false
-		}
-		url = CloudOrigin + res.Path
-	}
-	body, err := lookup.cloudGet(url, map[string]string{"User-Agent": "nikke-hosts-studio"}, timeout, 64*1024*1024)
-	if err != nil || ctx.Err() != nil || !validCatalogHeader(body, uint64(len(body))) {
-		return false
-	}
-	tmp := dest + ".part"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return false
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Remove(tmp)
-		return false
-	}
-	lookup.log("  已下载最新 catalog.ndb：%s（%.1f MB）", url, float64(len(body))/1048576)
-	return true
-}
-
-// catalogPakNames 返回核心桶资源分片名（<32hex>.pak），最多六个。
-// 已知的当前版本分片（若清单里出现）优先，避免被字典序靠前的分片挤掉。
-func (e *Engine) catalogPakNames(lookup *versionLookup, catalogPathOverride string) []string {
+// catalogPakNames 返回本地已有 catalog.ndb 里的核心桶资源分片名（<32hex>.pak），最多六个。
+// 只读取数据目录 / 游戏安装目录里现成的清单，不会为了枚举分片名联网下载整个 catalog.ndb：
+// 测速只需要一个可用的大文件，已知分片或清单本身就能当样本。
+func (e *Engine) catalogPakNames() []string {
 	const limit = 6
-	if lookup != nil && lookup.context().Err() != nil {
-		return nil
-	}
 	knownName := ""
 	if i := strings.LastIndexByte(CurrentChunkPath, '/'); i >= 0 {
 		knownName = CurrentChunkPath[i+1:]
@@ -1224,13 +1187,6 @@ func (e *Engine) catalogPakNames(lookup *versionLookup, catalogPathOverride stri
 		}
 		return trim(names)
 	}
-	local := e.paths.CatalogFile
-	if e.downloadLatestCatalog(lookup, local, 60*time.Second, catalogPathOverride) {
-		names, err := NkdbPakNamesFile(local)
-		if err == nil && len(names) > 0 {
-			return trim(names)
-		}
-	}
 	return nil
 }
 
@@ -1266,61 +1222,78 @@ func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 	if ctx.Err() != nil {
 		return out
 	}
+	tried := map[string]bool{}
+	add := func(path, source string) {
+		if path == "" || tried[path] {
+			return
+		}
+		tried[path] = true
+		out = append(out, speedCandidate{path, source})
+	}
 	chunk := e.findCurrentChunkPath(lookup)
 	if ctx.Err() != nil {
 		return out
 	}
-	if chunk != "" {
-		out = append(out, speedCandidate{chunk, "local"})
+	add(chunk, "local")
+	path, known, ok := e.fetchOfficialSample(lookup)
+	if !ok || ctx.Err() != nil {
+		return out
 	}
-	tried := map[string]bool{chunk: chunk != ""}
-	if path, known, ok := e.fetchOfficialSample(lookup); ok {
-		if ctx.Err() != nil {
-			return out
-		}
-		base := ""
-		if known {
-			base = strings.Split(path, "/chunk/")[0]
-		} else if i := strings.LastIndexByte(path, '/'); i >= 0 {
-			base = path[:i]
-		}
-		if hashes, ok := localChunkHashes(); ok {
-			for i, digest := range hashes {
-				if i >= 3 {
-					break
-				}
-				if ctx.Err() != nil {
-					return out
-				}
-				cand := base + "/chunk/" + digest + ".pak"
-				if !tried[cand] && lookup.verifyOnlineChunk(cand, 3*time.Second) {
-					tried[cand] = true
-					out = append(out, speedCandidate{cand, "ranges"})
-				}
+	base := ""
+	if known {
+		base = strings.Split(path, "/chunk/")[0]
+	} else if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		base = path[:i]
+	}
+	// 本地补包临时文件对应的分片是当前实际补包，优先作为可靠样本。
+	if hashes, ok := localChunkHashes(); ok {
+		for i, digest := range hashes {
+			if i >= 3 {
+				break
+			}
+			if ctx.Err() != nil {
+				return out
+			}
+			cand := base + "/chunk/" + digest + ".pak"
+			if !tried[cand] && lookup.verifyOnlineChunk(cand, 3*time.Second) {
+				add(cand, "ranges")
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return out
+	}
+	// 指纹匹配的当前分片只做一次 1KB Range 校验即可作为测速样本；
+	// 不再为了枚举备用分片去下载整个 catalog.ndb（27MB，慢网络下要几十秒甚至超时）。
+	if known && !tried[path] && lookup.verifyOnlineChunk(path, 3*time.Second) {
+		add(path, "known")
+	}
+	if ctx.Err() != nil {
+		return out
+	}
+	// 只有前面没有任何可用候选时，才用本地已有的 catalog.ndb 枚举备用分片。
+	if len(out) == 0 {
 		verified := 0
-		for _, name := range e.catalogPakNames(lookup, base+"/catalog.ndb") {
+		for _, name := range e.catalogPakNames() {
 			if ctx.Err() != nil {
 				return out
 			}
 			cand := base + "/chunk/" + name
 			if !tried[cand] && lookup.verifyOnlineChunk(cand, 6*time.Second) {
-				tried[cand] = true
-				out = append(out, speedCandidate{cand, "ndb"})
+				add(cand, "ndb")
 				verified++
 				if verified >= 3 {
 					break
 				}
 			}
 		}
-		if !tried[path] {
-			src := "catalog"
-			if known {
-				src = "known"
-			}
-			out = append(out, speedCandidate{path, src})
+	}
+	if !tried[path] {
+		src := "catalog"
+		if known {
+			src = "known"
 		}
+		add(path, src)
 	}
 	return out
 }

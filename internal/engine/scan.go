@@ -213,6 +213,32 @@ func rankGoodRows(rows []*CandidateRow) {
 	})
 }
 
+// finalSpeedRows 从粗测结果里挑出进入完整测速的候选：吞吐前 N、每族最快，以及已知种子地址。
+func finalSpeedRows(quickSpeed []*CandidateRow, seedIPs map[string]bool) []*CandidateRow {
+	finalRows := []*CandidateRow{}
+	top := quickSpeed
+	if len(top) > SpeedFullTopN {
+		top = top[:SpeedFullTopN]
+	}
+	finalRows = append(finalRows, top...)
+	for _, fam := range []int{4, 6} {
+		for _, row := range quickSpeed {
+			if row.Family == fam {
+				if !containsRow(finalRows, row) {
+					finalRows = append(finalRows, row)
+				}
+				break
+			}
+		}
+	}
+	for _, row := range quickSpeed {
+		if seedIPs[row.IP] && !containsRow(finalRows, row) {
+			finalRows = append(finalRows, row)
+		}
+	}
+	return finalRows
+}
+
 // writeRecommended 按当前模式写出 hosts 推荐清单；没有可用条目时保留旧文件。
 func (e *Engine) writeRecommended(results []DomainResult, mode string) bool {
 	entries := recommendedEntries(results, mode)
@@ -829,7 +855,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		}
 	}
 
-	// 下载测速两段式：256KB 粗测 → 2MB×2 单线程 + 4 线程聚合
+	// 下载测速两段式：256KB 粗测 → 2MB 单线程 + 4 线程聚合
 	speedTested := false
 	if chanTarget != nil {
 		goodRows := []*CandidateRow{}
@@ -860,27 +886,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		}
 		sort.SliceStable(quickSpeed, func(i, j int) bool { return kbpsOf(quickSpeed[i]) > kbpsOf(quickSpeed[j]) })
 
-		finalRows := []*CandidateRow{}
-		top := quickSpeed
-		if len(top) > SpeedFullTopN {
-			top = top[:SpeedFullTopN]
-		}
-		finalRows = append(finalRows, top...)
-		for _, fam := range []int{4, 6} {
-			for _, row := range quickSpeed {
-				if row.Family == fam {
-					if !containsRow(finalRows, row) {
-						finalRows = append(finalRows, row)
-					}
-					break
-				}
-			}
-		}
-		for _, row := range quickSpeed {
-			if seedIPs[row.IP] && !containsRow(finalRows, row) {
-				finalRows = append(finalRows, row)
-			}
-		}
+		finalRows := finalSpeedRows(quickSpeed, seedIPs)
 		for _, row := range finalRows {
 			if ctx.Err() != nil {
 				return domainOutcome{err: errScanCancelled}

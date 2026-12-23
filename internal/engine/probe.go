@@ -561,7 +561,7 @@ func downloadOnceContext(ctx context.Context, ip, domain, path string, maxBytes 
 	return &v
 }
 
-// downloadKbps 多次采样取最好值，返回 (最好KB/s, 全部采样)。
+// downloadKbps 采样取最好值（SpeedSamples 次），返回 (最好KB/s, 全部采样)。
 func downloadKbps(ip, domain, path string) (*int, []int) {
 	return downloadKbpsContext(context.Background(), ip, domain, path)
 }

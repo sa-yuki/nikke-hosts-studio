@@ -14,10 +14,10 @@ const (
 	StabilitySpikeWeight = 80  // 每次重传尖峰折算的毫秒惩罚
 	StabilityFailWeight  = 500 // 每次建连失败折算的毫秒惩罚
 	SpeedBytes           = 2 * 1024 * 1024
-	SpeedSamples         = 2
+	SpeedSamples         = 1 // 单线程只采一次 2MB，避免逐个候选串行测速耗时翻倍
 	SpeedTimeCap         = 6 // 秒
 	SpeedTopPerFamily    = 5
-	SpeedFullTopN        = 8
+	SpeedFullTopN        = 4
 	SpeedThreads         = 4
 	SpeedThreadBytes     = 512 * 1024
 	LatencyTopN          = 6
