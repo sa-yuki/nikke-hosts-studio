@@ -1,0 +1,15 @@
+{
+  "source": "https://www.blablalink.com/",
+  "capturedAt": "2026-12-23",
+  "observed": [
+    "www.blablalink.com", "api.blablalink.com", "sg-cdn.blablalink.com",
+    "sg-tools-cdn.blablalink.com", "sg-lipcommunity.playerinfinite.com",
+    "sg-community.playerinfinite.com", "common-web.intlgame.com",
+    "rumt-sg.com", "na-report.playerinfinite.com",
+    "cdn-apac.onetrust.com", "geolocation.onetrust.com", "privacyportal-apac.onetrust.com",
+    "aws-na.intlgame.com", "aws-na-dr.intlgame.com", "sg.intlgame.com", "sg-dr.intlgame.com",
+    "global.captcha.gtimg.com", "www.youtube.com"
+  ],
+  "retained": ["sg-lipcommunity-cdn.levelinfinite.com", "sg-gpts.playerinfinite.com"],
+  "dnsOnly": ["www.youtube.com"]
+}

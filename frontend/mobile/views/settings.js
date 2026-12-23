@@ -1,7 +1,7 @@
 // 视图：设置（根页 + 4 个子页：检测设置 / IPv6 候选 / cloud 测速路径 / 内置 DNS 诊断）。
 // 子页是同一 Tab 内的全屏推入页面，由顶栏返回按钮退出；表单控件 id 与 actions/settings.js 复用。
 import { ico, esc } from '../../core/dom.js';
-import { MODE_LABEL, MODE_DESC, groupedDomains } from '../../core/constants.js';
+import { MODE_LABEL, MODE_DESC, CORE_DOMAINS, groupedDomains } from '../../core/constants.js';
 import { loadingHTML } from '../ui.js';
 
 function rowHTML({ icon, tone = 'muted', title, sub = '', action, attrs = '', right = '' }) {
@@ -91,6 +91,7 @@ function configView(state) {
   const st = state.st;
   const v6On = st.ipv6Available !== false;
   const domains = st.domains || [];
+  const coreCount = CORE_DOMAINS.filter((d) => domains.some((x) => x.domain === d)).length;
   const mode = state.scanReq.mode;
   const speed = state.scanReq.speed;
   const scanning = state.scanning;
@@ -165,7 +166,7 @@ function configView(state) {
     <div class="m-sec-head"><b>检测域名</b><span>已选 ${selected.size}/${domains.length} · ${selectedRegions}/${regionGroups.length} 个分组</span></div>
     <div class="m-quick-row">
       <button class="m-chip-btn" data-action="select-all" ${scanning ? 'disabled' : ''}>全选</button>
-      <button class="m-chip-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心 5 项</button>
+      <button class="m-chip-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心与账号 ${coreCount} 项</button>
       <button class="m-chip-btn" data-action="select-none" ${scanning ? 'disabled' : ''}>清空</button>
     </div>
     ${coreGroup ? groupHTML(coreGroup) : ''}

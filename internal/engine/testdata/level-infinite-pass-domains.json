@@ -1,0 +1,30 @@
+{
+  "source": "https://pass.levelinfinite.com/",
+  "capturedAt": "2026-12-23",
+  "observed": [
+    "pass.levelinfinite.com",
+    "api-pass.levelinfinite.com",
+    "content.levelinfinite.com",
+    "sg-act.playerinfinite.com",
+    "cdn-apac.onetrust.com",
+    "geolocation.onetrust.com",
+    "sg-lipcommunity.playerinfinite.com",
+    "sg-lipcommunity-cdn.levelinfinite.com",
+    "rumt-sg.com",
+    "account.levelinfinite.com",
+    "global.captcha.gtimg.com",
+    "cdn.aihelp.net",
+    "cdn-go.cn",
+    "sg-dr.intlgame.com",
+    "www.google-analytics.com",
+    "www.googletagmanager.com"
+  ],
+  "productionSdk": [
+    "common-web.intlgame.com",
+    "li-sg.intlgame.com",
+    "sg.captcha.qcloud.com",
+    "openapi.smartlink.intlgame.com",
+    "iegg.aihelp.net"
+  ],
+  "edgeOne": ["pass.levelinfinite.com", "li-sg.intlgame.com", "common-web.intlgame.com", "sg-lipcommunity.playerinfinite.com", "sg-lipcommunity-cdn.levelinfinite.com"]
+}

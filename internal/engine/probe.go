@@ -35,31 +35,60 @@ func (e *Engine) quickTCP(ip string) *int {
 // quickTCPContext 与 quickTCP 相同；ctx 取消时立即放弃且不写入缓存，
 // 避免把“取消导致的失败”当成地址不可用缓存下来。
 func (e *Engine) quickTCPContext(ctx context.Context, ip string) *int {
-	if ctx.Err() != nil {
-		return nil
-	}
-	now := time.Now()
-	e.cache.mu.Lock()
-	if c, ok := e.cache.quick[ip]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
-		e.cache.mu.Unlock()
-		return c.ms
-	}
-	e.cache.mu.Unlock()
-	var ms *int
-	t0 := time.Now()
-	conn, err := dialTCPContext(ctx, ip, DefaultPort, 800*time.Millisecond)
-	if err == nil {
+	return e.cachedTCPProbe(ctx, ip, e.cache.quick, e.cache.quickFlight, func() *int {
+		if e.tcpProbeFn != nil {
+			return e.tcpProbeFn(ctx, ip, false)
+		}
+		t0 := time.Now()
+		conn, err := dialTCPContext(ctx, ip, DefaultPort, 800*time.Millisecond)
+		if err != nil {
+			return nil
+		}
 		v := int(time.Since(t0).Milliseconds())
-		ms = &v
 		_ = conn.Close()
+		return &v
+	})
+}
+
+func (e *Engine) cachedTCPProbe(ctx context.Context, ip string, cache map[string]quickEntry, flights map[string]*tcpFlight, probe func() *int) *int {
+	for ctx.Err() == nil {
+		e.cache.mu.Lock()
+		if c, ok := cache[ip]; ok && time.Since(c.at) < DetectCacheTTL*time.Second {
+			e.cache.mu.Unlock()
+			return c.ms
+		}
+		if f, ok := flights[ip]; ok {
+			e.cache.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-f.done:
+				if ctx.Err() != nil {
+					return nil
+				}
+				if !f.cancelled {
+					return f.ms
+				}
+				continue // 首个请求被取消；使用当前请求的 context 重试。
+			}
+		}
+		f := &tcpFlight{done: make(chan struct{})}
+		flights[ip] = f
+		e.cache.mu.Unlock()
+
+		ms := probe()
+		e.cache.mu.Lock()
+		f.cancelled = ctx.Err() != nil
+		if !f.cancelled {
+			f.ms = ms
+			cache[ip] = quickEntry{at: time.Now(), ms: ms}
+		}
+		delete(flights, ip)
+		close(f.done)
+		e.cache.mu.Unlock()
+		return f.ms
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	e.cache.mu.Lock()
-	e.cache.quick[ip] = quickEntry{at: now, ms: ms}
-	e.cache.mu.Unlock()
-	return ms
+	return nil
 }
 
 // tcpMs 测 TCP 443 建连耗时，预热 1 次后测 4 次取最优值（毫秒）。
@@ -93,24 +122,12 @@ func (e *Engine) tcpMsCached(ip string) *int {
 }
 
 func (e *Engine) tcpMsCachedContext(ctx context.Context, ip string) *int {
-	if ctx.Err() != nil {
-		return nil
-	}
-	now := time.Now()
-	e.cache.mu.Lock()
-	if c, ok := e.cache.lat[ip]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
-		e.cache.mu.Unlock()
-		return c.ms
-	}
-	e.cache.mu.Unlock()
-	ms := tcpMsContext(ctx, ip, DefaultPort, LatencyRounds, LatencyWarmup, LatencyTimeoutMS*time.Millisecond)
-	if ctx.Err() != nil {
-		return ms
-	}
-	e.cache.mu.Lock()
-	e.cache.lat[ip] = quickEntry{at: now, ms: ms}
-	e.cache.mu.Unlock()
-	return ms
+	return e.cachedTCPProbe(ctx, ip, e.cache.lat, e.cache.latFlight, func() *int {
+		if e.tcpProbeFn != nil {
+			return e.tcpProbeFn(ctx, ip, true)
+		}
+		return tcpMsContext(ctx, ip, DefaultPort, LatencyRounds, LatencyWarmup, LatencyTimeoutMS*time.Millisecond)
+	})
 }
 
 // ---------- 稳定性采样（联机网关） ----------

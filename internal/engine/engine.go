@@ -16,6 +16,13 @@ type quickEntry struct {
 	ms *int
 }
 
+// tcpFlight 合并同一 IP 的并发 TCP 检测；取消的首个请求不影响其余请求重试。
+type tcpFlight struct {
+	done      chan struct{}
+	ms        *int
+	cancelled bool
+}
+
 type certEntry struct {
 	at   time.Time
 	cert CertResult
@@ -48,11 +55,13 @@ type engineCache struct {
 	egress   *bool
 	egressAt time.Time
 	// 本地检测缓存
-	quick      map[string]quickEntry
-	lat        map[string]quickEntry
-	cert       map[string]certEntry
-	stab       map[string]stabEntry
-	stabFlight map[string]*stabFlight
+	quick       map[string]quickEntry
+	lat         map[string]quickEntry
+	quickFlight map[string]*tcpFlight
+	latFlight   map[string]*tcpFlight
+	cert        map[string]certEntry
+	stab        map[string]stabEntry
+	stabFlight  map[string]*stabFlight
 	// 动态发现缓存
 	cfV6   map[string]discEntry
 	cfV4   map[string]discEntry
@@ -73,9 +82,11 @@ type Engine struct {
 	v6Seeds map[string][]string
 
 	// 测试钩子：为空时走真实系统调用。
-	flushFn  func()
-	lookupFn func(domain string) ([]string, error)
-	ipv6Fn   func() bool
+	flushFn     func()
+	lookupFn    func(domain string) ([]string, error)
+	ipv6Fn      func() bool
+	tcpProbeFn  func(context.Context, string, bool) *int
+	httpProbeFn func(context.Context, string, string) HTTPProbeResult
 }
 
 // New 以给定路径集合创建引擎；emit 可为 nil（单元测试）。
@@ -91,6 +102,7 @@ func New(paths Paths, emit func(event string, data any)) *Engine {
 			dnsAll: map[string][]string{}, doh: map[string][]string{}, sys: map[string][]string{},
 			dnsDead: map[string]bool{}, dohDead: map[string]bool{},
 			quick: map[string]quickEntry{}, lat: map[string]quickEntry{}, cert: map[string]certEntry{},
+			quickFlight: map[string]*tcpFlight{}, latFlight: map[string]*tcpFlight{},
 			stab: map[string]stabEntry{}, stabFlight: map[string]*stabFlight{},
 			cfV6: map[string]discEntry{}, cfV4: map[string]discEntry{}, eoV6: map[string]discEntry{},
 		},

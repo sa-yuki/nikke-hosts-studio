@@ -1,6 +1,7 @@
 // 备份预览弹窗：历史 hosts 备份的内容（NIKKE 记录 / 原始行）、统计与相对当前的变化。
 // 依赖 modal.js 的 openModal / closeModal，渲染函数只读 state。
 import { ico, esc, fmtSize, famBadge } from '../core/dom.js';
+import { hostsLineHasManagedHost } from '../core/constants.js';
 import { groupByIP } from '../core/selectors.js';
 import { toast } from '../core/ui/feedback.js';
 import { api } from '../core/runtime.js';
@@ -78,7 +79,7 @@ function backupRawHTML(p) {
   }
   const body = lines.map((l, i) => {
     const isComment = l.trim().startsWith('#');
-    const isNikke = !isComment && /nikke|blablalink|playerinfinite|levelinfinite|intlgame/i.test(l);
+    const isNikke = !isComment && hostsLineHasManagedHost(l);
     return `<div class="raw-line${isNikke ? ' is-nikke' : ''}${isComment ? ' is-comment' : ''}"><span class="raw-no">${i + 1}</span><span>${esc(l) || ' '}</span></div>`;
   }).join('');
   return `<div class="bp-raw">${body}</div>

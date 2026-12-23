@@ -7,11 +7,33 @@ import (
 	"time"
 )
 
-// edgeOneExcludedDomains 是不经 EdgeOne CDN 的域名（腾讯云 CLB / 自建源站），
+// edgeOneExcludedDomains 是不经 EdgeOne CDN 的域名（CLB、独立源站或其它 CDN），
 // 这些域名跳过 EdgeOne IPv6 动态发现，避免对无关边缘地址做无效的 TLS 探测。
 var edgeOneExcludedDomains = map[string]bool{
 	"api.blablalink.com":              true,
 	"sg-community.playerinfinite.com": true,
+	"rumt-sg.com":                     true,
+	"na-report.playerinfinite.com":    true,
+	"api-pass.levelinfinite.com":      true,
+	"content.levelinfinite.com":       true,
+	"sg-act.playerinfinite.com":       true,
+	"account.levelinfinite.com":       true,
+	"global.captcha.gtimg.com":        true,
+	"sg.captcha.qcloud.com":           true,
+	"openapi.smartlink.intlgame.com":  true,
+	"cdn-apac.onetrust.com":           true,
+	"geolocation.onetrust.com":        true,
+	"cdn.aihelp.net":                  true,
+	"iegg.aihelp.net":                 true,
+	"cdn-go.cn":                       true,
+	"sg-dr.intlgame.com":              true,
+	"www.google-analytics.com":        true,
+	"www.googletagmanager.com":        true,
+	"privacyportal-apac.onetrust.com": true,
+	"aws-na.intlgame.com":             true,
+	"aws-na-dr.intlgame.com":          true,
+	"sg.intlgame.com":                 true,
+	"www.youtube.com":                 true,
 }
 
 // isEdgeOneDomain 判断域名是否可能由 EdgeOne 边缘节点提供（需要动态 IPv6 发现）。

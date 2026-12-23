@@ -1,6 +1,6 @@
 // 视图：检测设置（写入模式 / 检测深度 / 按分组勾选域名）。
 import { ico, esc, fmtKbps } from '../core/dom.js';
-import { MODE_LABEL, MODE_DESC, groupedDomains } from '../core/constants.js';
+import { MODE_LABEL, MODE_DESC, CORE_DOMAINS, groupedDomains } from '../core/constants.js';
 import { leadHTML, cardHeadHTML, actionCardHTML, loadingCard } from '../core/ui/components.js';
 
 // 单个分组：分组头（全选/半选）+ 域名 chips
@@ -32,6 +32,7 @@ export function renderView(state) {
   if (!st) return `<div class="page">${loadingCard()}</div>`;
   const v6On = st?.ipv6Available !== false;
   const domains = st?.domains || [];
+  const coreCount = CORE_DOMAINS.filter((d) => domains.some((x) => x.domain === d)).length;
   const mode = state.scanReq.mode;
   const speed = state.scanReq.speed;
   const scanning = state.scanning;
@@ -110,7 +111,7 @@ export function renderView(state) {
       icon: 'globe', title: '检测域名', sub: '按分组勾选要探测的域名',
       actions: `<div class="chips-actions">
         <button class="link-btn" data-action="select-all" ${scanning ? 'disabled' : ''}>全选</button>
-        <button class="link-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心 5 项</button>
+        <button class="link-btn" data-action="select-core" ${scanning ? 'disabled' : ''}>核心与账号 ${coreCount} 项</button>
         <button class="link-btn" data-action="select-none" ${scanning ? 'disabled' : ''}>清空</button>
       </div>`,
     })}

@@ -48,12 +48,7 @@ func TestLiveForumScan(t *testing.T) {
 	if os.Getenv("NIKKE_LIVE") == "" {
 		t.Skip("set NIKKE_LIVE=1 to run live network test")
 	}
-	domains := []string{}
-	for _, d := range Domains {
-		if d.Group == DomainGroupForum {
-			domains = append(domains, d.Domain)
-		}
-	}
+	domains := append([]string{}, ForumDomains...)
 	if len(domains) == 0 {
 		t.Fatal("no forum domains registered")
 	}
@@ -68,11 +63,39 @@ func TestLiveForumScan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("forum scan failed: %v", err)
 	}
+	t.Logf("forum scan duration=%dms domains=%d", res.DurationMS, len(res.Results))
+	if len(res.Results) != len(domains) {
+		t.Errorf("forum scan returned %d results for %d registered dependencies", len(res.Results), len(domains))
+	}
+	forumHTTP := map[string]bool{}
+	for _, d := range Domains {
+		forumHTTP[d.Domain] = d.Group == DomainGroupForum
+	}
 	for _, r := range res.Results {
 		t.Logf("%s selected=%v bestV4=%s bestV6=%s rows=%d alive=%d dynamicV6=%d",
 			r.Domain, r.Selected, r.BestV4, r.BestV6, len(r.Rows), r.AliveCandidates, r.DynamicV6)
 		if len(r.Selected) == 0 {
-			t.Errorf("forum domain %s has no usable address", r.Domain)
+			if containsString(ForumDNSOnlyDomains, r.Domain) {
+				t.Logf("DNS-only external dependency %s has no verified address on this network; no fixed mapping generated", r.Domain)
+			} else {
+				t.Errorf("forum domain %s has no usable address", r.Domain)
+			}
+		}
+		for _, ip := range r.Selected {
+			found := false
+			for _, row := range r.Rows {
+				if row.IP == ip && row.Cert == "ok" && (!forumHTTP[r.Domain] || (row.HTTP != nil && row.HTTP.OK && row.HTTP.MS != nil)) {
+					found = true
+					if row.HTTP != nil && row.HTTP.MS != nil {
+						t.Logf("%s %s HTTP=%d response=%dms method=%s path=%s note=%s", r.Domain, ip, row.HTTP.Status, *row.HTTP.MS, row.HTTP.Method, row.HTTP.Path, row.HTTP.Note)
+					} else {
+						t.Logf("shared dependency %s %s selected with strict TLS", r.Domain, ip)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("forum selected node %s/%s lacks successful strict TLS and HTTP probe", r.Domain, ip)
+			}
 		}
 	}
 }

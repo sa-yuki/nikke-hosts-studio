@@ -34,7 +34,8 @@ type CandidateRow struct {
 	Sources      []string `json:"sources"`
 	QuickMS      *int     `json:"quickMs"`
 	// Stats 仅联机网关（*-lobby / *-match）候选有值：多次建连的稳定性采样。
-	Stats *ProbeStats `json:"stats,omitempty"`
+	Stats *ProbeStats      `json:"stats,omitempty"`
+	HTTP  *HTTPProbeResult `json:"http,omitempty"`
 }
 
 // DomainResult 是一个域名的检测结果。
@@ -48,6 +49,7 @@ type DomainResult struct {
 	Selected          []string       `json:"selected"`
 	RankedBySpeed     bool           `json:"rankedBySpeed"`
 	RankedByStability bool           `json:"rankedByStability"`
+	RankedByHTTP      bool           `json:"rankedByHttp,omitempty"`
 	DynamicV6         int            `json:"dynamicV6"`
 	DynamicV4         int            `json:"dynamicV4"`
 	TotalCandidates   int            `json:"totalCandidates"`
@@ -269,6 +271,47 @@ type prepInfo struct {
 	sys4, sys6               []string
 }
 
+// scanFamilies 限制准备和检测到本次写入模式使用的地址族。
+func scanFamilies(mode string, v6OK bool) (want4, want6 bool) {
+	return mode != "ipv6", v6OK && mode != "ipv4"
+}
+
+func (e *Engine) prepareDomain(ctx context.Context, domain string, want4, want6 bool) prepInfo {
+	var p prepInfo
+	var wg sync.WaitGroup
+	if want4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.dns4 = e.resolveIPsContext(ctx, domain, 4)
+			p.sys4 = e.systemIPsContext(ctx, domain, 4)
+		}()
+	}
+	if want6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.dns6 = e.resolveIPsContext(ctx, domain, 6)
+			p.sys6 = e.systemIPsContext(ctx, domain, 6)
+		}()
+	}
+	if strings.EqualFold(domain, "cloud.nikke-kr.com") {
+		if want4 {
+			wg.Add(1)
+			go func() { defer wg.Done(); p.dynV4 = e.discoverCloudfrontV4Context(ctx, domain, 6) }()
+		}
+		if want6 {
+			wg.Add(1)
+			go func() { defer wg.Done(); p.dynV6 = e.discoverCloudfrontV6Context(ctx, domain, 4) }()
+		}
+	} else if want6 && isEdgeOneDomain(domain) {
+		wg.Add(1)
+		go func() { defer wg.Done(); p.dynV6 = e.discoverEdgeOneV6Context(ctx, domain, 4) }()
+	}
+	wg.Wait()
+	return p
+}
+
 // domainLog 缓冲单个域名的检测日志，域名检测结束后整块输出，避免并发检测时日志交错。
 type domainLog struct {
 	mu    sync.Mutex
@@ -356,10 +399,15 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		}
 	}
 	total := len(domains)
+	want4, want6 := scanFamilies(mode, v6OK)
 
 	// ---- 1. 并行准备所有域名的 DNS / 动态发现 ----
 	e.emitProgress("prepare", "", 0, total, 3, fmt.Sprintf("正在解析 %d 个域名的候选地址…", total))
-	if v6OK {
+	needsEdgeOne := false
+	for _, item := range domains {
+		needsEdgeOne = needsEdgeOne || (item.Domain != "cloud.nikke-kr.com" && isEdgeOneDomain(item.Domain))
+	}
+	if want6 && needsEdgeOne {
 		e.edgeoneV6PoolContext(ctx)
 	}
 	if ctx.Err() != nil {
@@ -370,47 +418,7 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		if ctx.Err() != nil {
 			return
 		}
-		domain := domains[i].Domain
-		var p prepInfo
-		// DNS 解析与动态边缘发现互不依赖，并行执行，缩短单个域名的准备耗时。
-		var resolveWG sync.WaitGroup
-		resolveWG.Add(1)
-		go func() {
-			defer resolveWG.Done()
-			if ctx.Err() != nil {
-				return
-			}
-			p.dns4 = e.resolveIPsContext(ctx, domain, 4)
-			if ctx.Err() != nil {
-				return
-			}
-			p.sys4 = e.systemIPsContext(ctx, domain, 4)
-			if v6OK {
-				if ctx.Err() != nil {
-					return
-				}
-				p.dns6 = e.resolveIPsContext(ctx, domain, 6)
-				if ctx.Err() != nil {
-					return
-				}
-				p.sys6 = e.systemIPsContext(ctx, domain, 6)
-			}
-		}()
-		if strings.EqualFold(domain, "cloud.nikke-kr.com") {
-			// CloudFront 的 v4 / v6 动态发现互不依赖，并行执行。
-			var wg sync.WaitGroup
-			if v6OK {
-				wg.Add(1)
-				go func() { defer wg.Done(); p.dynV6 = e.discoverCloudfrontV6Context(ctx, domain, 4) }()
-			}
-			wg.Add(1)
-			go func() { defer wg.Done(); p.dynV4 = e.discoverCloudfrontV4Context(ctx, domain, 6) }()
-			wg.Wait()
-		} else if v6OK && isEdgeOneDomain(domain) {
-			p.dynV6 = e.discoverEdgeOneV6Context(ctx, domain, 4)
-		}
-		resolveWG.Wait()
-		prep[i] = p
+		prep[i] = e.prepareDomain(ctx, domains[i].Domain, want4, want6)
 	})
 	if ctx.Err() != nil {
 		return nil, errScanCancelled
@@ -522,7 +530,10 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 	needSpd := item.NeedSpd
 	isCloud := strings.EqualFold(domain, "cloud.nikke-kr.com")
 	isGateway := IsGatewayDomain(domain)
+	isForum := item.Group == DomainGroupForum
 	wantCloudSpeed := req.Speed && needSpd && isCloud
+	want4, want6 := scanFamilies(mode, v6OK)
+	v6OK = want6
 	systemAll := map[string]bool{}
 	for _, ip := range p.sys4 {
 		systemAll[ip] = true
@@ -607,7 +618,8 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		if !IPIsUsable(rc.ip) {
 			continue
 		}
-		if !v6OK && IPVersion(rc.ip) == 6 {
+		family := IPVersion(rc.ip)
+		if (family == 4 && !want4) || (family == 6 && !want6) {
 			continue
 		}
 		ip := NormIP(rc.ip)
@@ -669,6 +681,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 	certMap := map[string]CertResult{}
 	latMap := map[string]*int{}
 	stabMap := map[string]*ProbeStats{}
+	httpMap := map[string]*HTTPProbeResult{}
 	if len(checkIPs) > 0 {
 		certSlice := make([]CertResult, len(checkIPs))
 		parallelForCtx(ctx, len(checkIPs), len(checkIPs), func(i int) {
@@ -706,7 +719,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 					latMap[ip] = &v
 				}
 			}
-		} else {
+		} else if req.Speed && !isForum {
 			fullIPs := okAlive
 			if len(fullIPs) > LatencyTopN {
 				fullIPs = fullIPs[:LatencyTopN]
@@ -720,6 +733,22 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 			}
 			for i, ip := range fullIPs {
 				latMap[ip] = fullSlice[i]
+			}
+		}
+		if isForum {
+			probes := make([]HTTPProbeResult, len(okAlive))
+			parallelForCtx(ctx, len(okAlive), len(okAlive), func(i int) {
+				if e.httpProbeFn != nil {
+					probes[i] = e.httpProbeFn(ctx, okAlive[i], domain)
+				} else {
+					probes[i] = forumHTTPProbeContext(ctx, okAlive[i], domain)
+				}
+			})
+			if ctx.Err() != nil {
+				return domainOutcome{err: errScanCancelled}
+			}
+			for i, ip := range okAlive {
+				httpMap[ip] = &probes[i]
 			}
 		}
 	}
@@ -744,6 +773,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 			IP: ip, Family: IPVersion(ip), MS: ms,
 			Cert: cr.State, CertText: cr.Text, CertNote: cr.Note,
 			Samples: []int{}, Sources: sources[ip], QuickMS: quick[ip], Stats: stabMap[ip],
+			HTTP: httpMap[ip],
 		}
 		rowPtrs = append(rowPtrs, row)
 		marker := ""
@@ -762,6 +792,13 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 			}
 		} else {
 			dlog.logf("      %-22s %4dms  证书%s%s %s", IPLabel(ip), *ms, cr.Text, marker, cr.Note)
+		}
+		if hp := row.HTTP; hp != nil {
+			if hp.MS != nil {
+				dlog.logf("        HTTP %s %s → %d / %dms %s", hp.Method, hp.Path, hp.Status, *hp.MS, hp.Note)
+			} else {
+				dlog.logf("        HTTP %s %s → 失败 %s", hp.Method, hp.Path, hp.Note)
+			}
 		}
 	}
 
@@ -883,7 +920,7 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 	}
 	good := []*CandidateRow{}
 	for _, r := range rowPtrs {
-		if r.Cert == "ok" && r.MS != nil {
+		if r.Cert == "ok" && r.MS != nil && (!isForum || (r.HTTP != nil && r.HTTP.OK)) {
 			good = append(good, r)
 		}
 	}
@@ -904,6 +941,8 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 	} else if isGateway {
 		rankStableRows(good)
 		rankedByStability = true
+	} else if isForum {
+		rankForumRows(good)
 	} else {
 		sort.SliceStable(good, func(i, j int) bool { return msOf(good[i]) < msOf(good[j]) })
 	}
@@ -912,7 +951,8 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		DynamicV6: len(p.dynV6), DynamicV4: len(p.dynV4),
 		TotalCandidates: len(cands), AliveCandidates: len(alive),
 		RankedBySpeed: useSpeed, RankedByStability: rankedByStability,
-		SpeedTested: speedTested, TriedSpeed: chanTarget != nil,
+		RankedByHTTP: isForum,
+		SpeedTested:  speedTested, TriedSpeed: chanTarget != nil,
 	}
 	if len(good) > 0 {
 		info.Best = good[0].IP
@@ -955,12 +995,19 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		if rankedByStability {
 			dlog.logf("        （联机网关按稳定性排序：P95 + 抖动 + 重传尖峰，失败额外惩罚）")
 		}
+		if isForum {
+			dlog.logf("        （按指定论坛路径的 HTTP 响应耗时排序，TCP 延迟作次关键字）")
+		}
 	} else if len(good) > 0 {
 		info.Reason = "当前模式跳过"
 		dlog.logf("      → 当前模式（%s）下没有可用地址；已找到：%s", IPModeLabels[mode], IPLabel(good[0].IP))
 	} else {
 		info.Reason = "无可用"
-		dlog.logf("      → 没有可用 IP（证书全不符或连不上）")
+		if isForum {
+			dlog.logf("      → 没有可用 IP（证书不符、连不上或 HTTP 探测失败）")
+		} else {
+			dlog.logf("      → 没有可用 IP（证书不符或连不上）")
+		}
 	}
 	e.emit("engine:domain", info)
 	return domainOutcome{info: info, target: chanTarget, asset: assetInfo}

@@ -117,7 +117,7 @@ const (
 	DomainGroupHMT    = "hmt"
 )
 
-// Domain 是一个游戏 / 官方论坛域名及其用途、所属分组、是否做下载测速。
+// Domain 是一个游戏 / 账号 / 官方论坛域名及其用途、所属分组、是否做下载测速。
 type Domain struct {
 	Domain  string `json:"domain"`
 	Role    string `json:"role"`
@@ -125,12 +125,68 @@ type Domain struct {
 	NeedSpd bool   `json:"needSpeed"`
 }
 
+// LevelInfinitePassDomains 覆盖账号页面及生产登录 / 客服 SDK 的依赖，包含共用的论坛资源。
+var LevelInfinitePassDomains = []string{
+	"pass.levelinfinite.com",
+	"api-pass.levelinfinite.com",
+	"content.levelinfinite.com",
+	"sg-act.playerinfinite.com",
+	"account.levelinfinite.com",
+	"li-sg.intlgame.com",
+	"common-web.intlgame.com",
+	"global.captcha.gtimg.com",
+	"sg.captcha.qcloud.com",
+	"openapi.smartlink.intlgame.com",
+	"cdn-apac.onetrust.com",
+	"geolocation.onetrust.com",
+	"cdn.aihelp.net",
+	"iegg.aihelp.net",
+	"cdn-go.cn",
+	"sg-dr.intlgame.com",
+	"www.google-analytics.com",
+	"www.googletagmanager.com",
+	"sg-lipcommunity.playerinfinite.com",
+	"sg-lipcommunity-cdn.levelinfinite.com",
+	"rumt-sg.com",
+}
+
+// ForumDomains 包含 blablalink 页面、登录区服与共用组件的完整检测集合。
+var ForumDomains = []string{
+	"www.blablalink.com", "api.blablalink.com", "sg-cdn.blablalink.com",
+	"sg-tools-cdn.blablalink.com", "sg-lipcommunity.playerinfinite.com",
+	"sg-lipcommunity-cdn.levelinfinite.com", "sg-community.playerinfinite.com", "sg-gpts.playerinfinite.com",
+	"common-web.intlgame.com", "rumt-sg.com", "na-report.playerinfinite.com",
+	"cdn-apac.onetrust.com", "geolocation.onetrust.com", "privacyportal-apac.onetrust.com",
+	"aws-na.intlgame.com", "aws-na-dr.intlgame.com", "sg.intlgame.com", "sg-dr.intlgame.com",
+	"global.captcha.gtimg.com", "www.youtube.com",
+}
+
+// ForumDNSOnlyDomains 没有经过验证的内置 IP；检测时仅用运行时解析并严格校验证书。
+var ForumDNSOnlyDomains = []string{"www.youtube.com"}
+
 var Domains = []Domain{
 	{"nikke-jp.com", "主域名", DomainGroupCore, false},
 	{"nikke-kr.com", "主域名", DomainGroupCore, false},
 	{"nikke-en.com", "主域名", DomainGroupCore, false},
 	{"cloud.nikke-kr.com", "资源下载", DomainGroupCore, true},
 	{"cos-dev.nikke-kr.com", "资源下载", DomainGroupCore, true},
+	{"pass.levelinfinite.com", "账号登录", DomainGroupCore, false},
+	{"api-pass.levelinfinite.com", "账号 API", DomainGroupCore, false},
+	{"content.levelinfinite.com", "账号内容", DomainGroupCore, false},
+	{"sg-act.playerinfinite.com", "账号活动", DomainGroupCore, false},
+	{"account.levelinfinite.com", "账号站点", DomainGroupCore, false},
+	{"li-sg.intlgame.com", "登录接口", DomainGroupCore, false},
+	{"global.captcha.gtimg.com", "验证码静态", DomainGroupCore, false},
+	{"sg.captcha.qcloud.com", "验证码接口", DomainGroupCore, false},
+	{"openapi.smartlink.intlgame.com", "账号链接", DomainGroupCore, false},
+	{"cdn-apac.onetrust.com", "Cookie 配置", DomainGroupCore, false},
+	{"geolocation.onetrust.com", "Cookie 定位", DomainGroupCore, false},
+	{"cdn.aihelp.net", "客服组件", DomainGroupCore, false},
+	{"iegg.aihelp.net", "客服接口", DomainGroupCore, false},
+	{"cdn-go.cn", "监控 SDK", DomainGroupCore, false},
+	{"sg-dr.intlgame.com", "账号上报", DomainGroupCore, false},
+	{"www.google-analytics.com", "账号统计", DomainGroupCore, false},
+	{"www.googletagmanager.com", "统计 SDK", DomainGroupCore, false},
 	{"global-lobby.nikke-kr.com", "国际服网关", DomainGroupGlobal, false},
 	{"global-match.nikke-kr.com", "国际服网关", DomainGroupGlobal, false},
 	{"jp-lobby.nikke-kr.com", "日服网关", DomainGroupJP, false},
@@ -153,6 +209,13 @@ var Domains = []Domain{
 	{"sg-community.playerinfinite.com", "社区内容", DomainGroupForum, false},
 	{"sg-gpts.playerinfinite.com", "社区字体", DomainGroupForum, false},
 	{"common-web.intlgame.com", "登录 SDK", DomainGroupForum, false},
+	{"rumt-sg.com", "论坛性能上报", DomainGroupForum, false},
+	{"na-report.playerinfinite.com", "论坛统计上报", DomainGroupForum, false},
+	{"privacyportal-apac.onetrust.com", "Cookie 回执", DomainGroupForum, false},
+	{"aws-na.intlgame.com", "国际服登录", DomainGroupForum, false},
+	{"aws-na-dr.intlgame.com", "国际服上报", DomainGroupForum, false},
+	{"sg.intlgame.com", "港澳台登录", DomainGroupForum, false},
+	{"www.youtube.com", "嵌入视频", DomainGroupForum, false},
 }
 
 // Seeds 内置历史 IPv4 候选。
@@ -167,6 +230,25 @@ var Seeds = func() map[string][]string {
 		"jp-match.nikke-kr.com": {"43.174.250.69", "43.174.196.205", "43.152.43.101"},
 		"us-lobby.nikke-kr.com": {"43.174.196.205", "43.152.186.225", "43.174.250.69"},
 		"us-match.nikke-kr.com": {"43.174.196.205", "43.152.186.225", "43.174.250.69"},
+		// Level Infinite Pass：2026-12-23 直连严格 TLS / HTTP 200 验证的 EdgeOne 地址。
+		"pass.levelinfinite.com": {"43.174.53.130", "43.146.23.116", "43.132.84.153"},
+		// 页面请求及生产 SDK 依赖：2026-12-23 逐域名直连严格 TLS 验证。
+		"api-pass.levelinfinite.com":     {"101.32.174.59"},
+		"content.levelinfinite.com":      {"150.109.28.70"},
+		"sg-act.playerinfinite.com":      {"43.134.152.232"},
+		"account.levelinfinite.com":      {"43.168.117.43", "43.175.119.223"},
+		"li-sg.intlgame.com":             {"43.174.76.9", "43.174.79.15", "43.152.182.46"},
+		"global.captcha.gtimg.com":       {"211.97.81.105", "211.97.84.124", "43.168.117.36", "43.168.117.39", "43.168.117.43"},
+		"sg.captcha.qcloud.com":          {"157.255.202.214", "157.255.219.116", "43.153.127.231", "43.159.158.221"},
+		"openapi.smartlink.intlgame.com": {"34.160.93.202"},
+		"cdn-apac.onetrust.com":          {"104.18.32.137", "172.64.155.119"},
+		"geolocation.onetrust.com":       {"104.18.32.137", "172.64.155.119"},
+		"cdn.aihelp.net":                 {"154.41.93.240", "104.18.62.4"},
+		"iegg.aihelp.net":                {"124.156.173.70", "169.53.40.82", "169.55.254.202", "169.61.195.139"},
+		"cdn-go.cn":                      {"211.97.94.62", "211.97.94.102", "43.168.118.28"},
+		"sg-dr.intlgame.com":             {"101.32.113.182"},
+		"www.google-analytics.com":       {"58.254.137.225"},
+		"www.googletagmanager.com":       {"58.254.149.169", "58.254.149.233", "58.254.137.169", "58.254.137.233"},
 		// NIKKE 官方论坛（blablalink）相关域名：EdgeOne 边缘 / 源站实测可用地址（2026-12-18 验证）。
 		"www.blablalink.com":                    {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
 		"api.blablalink.com":                    {"101.32.174.59"},
@@ -177,10 +259,19 @@ var Seeds = func() map[string][]string {
 		"sg-community.playerinfinite.com":       {"150.109.28.70"},
 		"sg-gpts.playerinfinite.com":            {"43.174.32.193", "43.174.52.35", "43.152.14.167", "43.174.128.123"},
 		"common-web.intlgame.com":               {"43.174.127.245", "43.168.147.110", "43.168.152.146", "43.168.156.73"},
+		// 独立上报服务的公网 DNS 地址，2026-12-23 直连严格 TLS / HTTP 验证。
+		"rumt-sg.com":                  {"43.156.86.55"},
+		"na-report.playerinfinite.com": {"43.159.190.215"},
+		// blablalink 页面及两个公开登录区服实际请求，2026-12-23 严格 TLS 验证。
+		"privacyportal-apac.onetrust.com": {"104.18.32.137", "172.64.155.119"},
+		"aws-na.intlgame.com":             {"52.9.103.145", "18.144.119.195"},
+		"aws-na-dr.intlgame.com":          {"54.67.42.177", "52.8.75.212"},
+		"sg.intlgame.com":                 {"43.153.253.165", "170.106.135.218"},
+		// www.youtube.com 当前公共 DNS 受污染；不内置未通过播放器资源验证的地址。
 	}
 	for _, d := range Domains {
-		if d.Group == DomainGroupForum {
-			continue // 论坛域名使用各自实测的 EdgeOne / 源站地址，不追加游戏边缘 IP
+		if d.Group == DomainGroupForum || containsString(LevelInfinitePassDomains, d.Domain) {
+			continue // 账号 / 论坛域名使用各自实测的边缘 / 源站地址，不追加游戏边缘 IP
 		}
 		seed[d.Domain] = append(seed[d.Domain], "43.174.250.69")
 	}
@@ -278,6 +369,24 @@ var DefaultTargets = []DefaultTarget{
 	{"nikke-en.com", "43.174.12.42"},
 	{"nikke-jp.com", "43.174.12.42"},
 	{"nikke-kr.com", "43.174.12.42"},
+	{"pass.levelinfinite.com", "43.174.53.130"}, // 2026-12-23 严格 TLS / HTTP 200 验证
+	// 账号页面依赖：2026-12-23 直连严格 TLS 验证。
+	{"api-pass.levelinfinite.com", "101.32.174.59"},
+	{"content.levelinfinite.com", "150.109.28.70"},
+	{"sg-act.playerinfinite.com", "43.134.152.232"},
+	{"account.levelinfinite.com", "43.168.117.43"},
+	{"li-sg.intlgame.com", "43.174.76.9"},
+	{"global.captcha.gtimg.com", "211.97.81.105"},
+	{"sg.captcha.qcloud.com", "157.255.202.214"},
+	{"openapi.smartlink.intlgame.com", "34.160.93.202"},
+	{"cdn-apac.onetrust.com", "104.18.32.137"},
+	{"geolocation.onetrust.com", "104.18.32.137"},
+	{"cdn.aihelp.net", "154.41.93.240"},
+	{"iegg.aihelp.net", "124.156.173.70"},
+	{"cdn-go.cn", "211.97.94.62"},
+	{"sg-dr.intlgame.com", "101.32.113.182"},
+	{"www.google-analytics.com", "58.254.137.225"},
+	{"www.googletagmanager.com", "58.254.149.169"},
 	{"jp-lobby.nikke-kr.com", "43.174.250.69"},
 	{"jp-match.nikke-kr.com", "43.174.250.69"},
 	{"kr-lobby.nikke-kr.com", "43.174.250.69"},
@@ -301,4 +410,10 @@ var DefaultTargets = []DefaultTarget{
 	{"sg-community.playerinfinite.com", "150.109.28.70"},
 	{"sg-gpts.playerinfinite.com", "43.174.32.193"},
 	{"common-web.intlgame.com", "43.174.127.245"},
+	{"rumt-sg.com", "43.156.86.55"},
+	{"na-report.playerinfinite.com", "43.159.190.215"},
+	{"privacyportal-apac.onetrust.com", "104.18.32.137"},
+	{"aws-na.intlgame.com", "52.9.103.145"},
+	{"aws-na-dr.intlgame.com", "54.67.42.177"},
+	{"sg.intlgame.com", "43.153.253.165"},
 }

@@ -1,6 +1,6 @@
 # NIKKE Hosts Studio
 
-Windows 上的《胜利女神：NIKKE》国际服及官方论坛（[blablalink.com](https://www.blablalink.com)）hosts 加速工作台：自动收集游戏与官方论坛各域名的 CDN 候选节点，逐一检测 TCP 延迟、严格 TLS 证书与真实下载吞吐，生成按域名给出的 hosts 推荐清单，并可一键备份、写入与恢复。
+Windows 上的《胜利女神：NIKKE》国际服、[Level Infinite Pass 账号入口](https://pass.levelinfinite.com/)及官方论坛（[blablalink.com](https://www.blablalink.com)）hosts 加速工作台：自动收集游戏、账号与官方论坛各域名的 CDN 候选节点，逐一检测 TCP 延迟、严格 TLS 证书与真实下载吞吐，生成按域名给出的 hosts 推荐清单，并可一键备份、写入与恢复。
 
 检测引擎与界面全部使用 **Go + Wails** 实现，前端资源内嵌在可执行文件中，单个 `exe` 即可运行，无需安装额外运行时。
 
@@ -13,12 +13,29 @@ Windows 上的《胜利女神：NIKKE》国际服及官方论坛（[blablalink.c
 | 检测台 | 查看雷达进度、引擎日志与检测结果，随时开始 / 取消检测。检测完成后引导前往「推荐清单」核对并写入 hosts；结果按**服务器**归组，同一 IP 只出现一次，点击域名可展开全部候选的延迟、证书、测速明细（联机网关候选额外显示 P95 / 抖动 / 重传等稳定性指标） |
 | 检测设置 | 配置 IP 写入模式（自动 / 仅 IPv4 / 仅 IPv6 / 双栈）、检测深度（完整含下载测速 / 快速）与目标域名；域名按「核心 / 官方论坛 / 国际服 / 日服 / 北美服 / 韩服 / 东南亚服 / 港澳台服」分组展示，可勾选分组整组选中对应域名（官方论坛分组包含 blablalink 主站、API、CDN 与社区静态资源），也可单独勾选，并查看本次检测计划直接开始检测 |
 | 推荐清单 | 按服务器分组核对最近一次生成的 hosts 清单，逐域名对比当前 hosts（已一致 / 需更新 / 未写入 + 当前旧 IP），确认后一键写入 |
-| 当前 hosts | 查看生效中的 NIKKE 与官方论坛记录、IPv4 / IPv6 数量、与推荐清单的差异以及 hosts 原始行；支持**一键清空**通过本工具写入的记录（清空前置完整备份、只移除本工具管理的域名、完成后刷新 DNS 缓存） |
+| 当前 hosts | 查看生效中的游戏、账号与官方论坛记录、IPv4 / IPv6 数量、与推荐清单的差异以及 hosts 原始行；支持**一键清空**通过本工具写入的记录（清空前置完整备份、只移除本工具管理的域名、完成后刷新 DNS 缓存） |
 | 备份恢复 | 每次写入前自动备份整个 hosts；可先预览历史备份的 hosts 内容与相对当前的变化，再按时间线选择恢复，并附带 `apply-log.txt` 操作记录 |
 | 地址体检 | 不依赖游戏日志，逐条检查 hosts 现有记录与内置默认地址的延迟、证书和速度，可将通过检查的缺失项补入 hosts |
 | 高级设置 | 添加 / 测试 / 移除手填 IPv6 候选、探测 IPv6 出口、设置 cloud 测速路径、测试内置 IPv4 / IPv6 / DoH、打开程序数据目录 |
 
 > 启动时会探测本机 IPv6 出口；没有可用的 IPv6 环境时，会自动禁用 IPv6 写入模式、AAAA / IPv6 DNS 检测、IPv6 候选与动态发现、IPv6 诊断与 IPv6 体检，仅使用 IPv4。接入 IPv6 网络后可在「高级设置」点击「重新探测 IPv6 出口」恢复。
+
+Level Infinite Pass 账号入口及相关页面依赖默认参与检测。点击「检测设置 → 核心与账号 26 项」可一次选中 5 个游戏核心域名和 21 个账号相关域名；共用的图片、登录 SDK 和性能上报域名会一并选中。账号相关域名按各自的候选地址检测延迟和 TLS 证书，生成推荐清单后可写入 hosts。
+
+以下清单来自实际页面请求和生产登录 / 客服 SDK，覆盖首页、商城、奖励、支持及账号页面的相关依赖：
+
+| 用途 | 域名 |
+| --- | --- |
+| 页面与账号接口 | `pass.levelinfinite.com`、`api-pass.levelinfinite.com`、`content.levelinfinite.com`、`sg-act.playerinfinite.com`、`account.levelinfinite.com`、`li-sg.intlgame.com` |
+| 共用组件与图片 | `common-web.intlgame.com`、`sg-lipcommunity.playerinfinite.com`、`sg-lipcommunity-cdn.levelinfinite.com` |
+| Cookie 配置与定位 | `cdn-apac.onetrust.com`、`geolocation.onetrust.com` |
+| 验证码 | `global.captcha.gtimg.com`、`sg.captcha.qcloud.com` |
+| 链接、监控与统计 | `openapi.smartlink.intlgame.com`、`cdn-go.cn`、`sg-dr.intlgame.com`、`rumt-sg.com`、`www.google-analytics.com`、`www.googletagmanager.com` |
+| 客服 | `cdn.aihelp.net`、`iegg.aihelp.net` |
+
+「官方论坛」分组包含 20 个 blablalink 相关域名：原有主站、API、图片、静态资源和上报服务，加上实际登录组件使用的 `aws-na.intlgame.com`、`aws-na-dr.intlgame.com`、`sg.intlgame.com`、`sg-dr.intlgame.com`、`global.captcha.gtimg.com`，以及 Cookie 服务 `cdn-apac.onetrust.com`、`geolocation.onetrust.com`、`privacyportal-apac.onetrust.com`。共用域名可同时出现在「核心」和「官方论坛」分组，点击任一分组即可选中，最终检测与写入按域名去重。
+
+嵌入视频的 `www.youtube.com` 也已登记，但不提供未经验证的固定 IP：检测只使用当时的解析结果，要求 TLS 证书和 `/iframe_api` 资源均可用。当前网络下播放器请求失败时会跳过该域名，保留原记录；论坛 DNS 加速不保证第三方视频能够播放。
 
 界面使用原生 HTML / CSS / ES Modules，无前端构建步骤；提供深色 / 浅色两套主题，默认跟随 Windows 系统偏好，也可在顶栏手动切换。
 
@@ -58,9 +75,12 @@ Windows 上的《胜利女神：NIKKE》国际服及官方论坛（[blablalink.c
 2. **筛选连接**：TCP 443 预检后，对每个地址族最快的若干候选执行严格 TLS 校验（信任链、域名、有效期），区分过期 / 不符 / 不受信 / 超时；IPv4 与 IPv6 使用同一套标准。
 3. **比较下载**：下载域名必须实测吞吐。优先使用本机游戏日志中的补包分片，缺少时结合补包 `ranges` 与官方清单（`catalog.ndb`，NKDB 解密）寻找样本，依次进行 256 KB 粗测、单线程测速与四线程聚合测速；样本不确认属于当前补包时仅作参考。官方清单与测速样本优先通过该域名实测最快的候选地址获取。
 4. **联机网关稳定性**：通过证书校验的 `*-lobby` / `*-match` 候选会预热 1 次后连续建连 10 次，统计最小 / 平均 / P95 延迟、抖动（P95 − P50）、重传尖峰（超过 max(2×P50, P50+300 ms)）与失败次数；排序按稳定性得分（P95 + 抖动 + 重传×80 + 失败×500）从低到高，而不是只看 4 次握手的最小值，检测台会展示每个候选的 P95 / 抖动 / 重传指标。
-5. **按模式输出**：「自动」为每个域名选一个实测最优地址；「双栈」每个地址族最多选一个；仅 IPv4 / 仅 IPv6 会跳过没有对应地址的域名。
+5. **论坛 HTTP 检测**：官方论坛候选在严格 TLS 校验后，使用固定 IP、正确 Host/SNI 检测指定页面 / 资源 / 服务路径，按 HTTP 响应耗时优先排序，失败节点不参与推荐。部分服务根路径正常返回 401 / 403 / 404 / 405，此时只确认 HTTP 服务有响应，不代表已验证所有登录接口。论坛分组还包含 `rumt-sg.com` 性能上报和 `na-report.playerinfinite.com` 统计上报；性能上报使用无数据的跨域预检，不发送统计数据。
+6. **按模式输出**：「自动」为每个域名选一个实测最优地址；「双栈」每个地址族最多选一个；仅 IPv4 / 仅 IPv6 只准备、检测对应地址族，跳过没有对应地址的域名。快速检测复用 TCP 预检延迟，省去非网关节点的重复完整采样；论坛域名始终以 HTTP 响应耗时为排序依据（TCP 延迟作次关键字，完整检测下也不再额外做完整 TCP 采样）；联机网关仍保留稳定性检测。
 
 写入 hosts 时遵循四条约束：严格校验证书、下载域名测吞吐、写入前完整备份、切换地址族时清理旧行。写入只改动清单中的域名，保留其它记录、注释与对齐，完成后自动执行 `ipconfig /flushdns` 并复核解析；需要管理员权限时会重新启动自身并弹出 UAC 确认。
+
+> 账号 / 论坛共用及第三方依赖（如统计、验证码、Cookie、客服与视频域名）也会被识别为本工具管理的记录。如果 hosts 中原本存在你自建的映射（例如用这些域名屏蔽统计或视频），写入推荐会覆盖对应行，「一键清空」也会移除这些记录；操作前请先核对推荐清单和备份，必要时先还原或手动保留自建记录。
 
 ## 快速开始
 
@@ -75,7 +95,7 @@ Windows 上的《胜利女神：NIKKE》国际服及官方论坛（[blablalink.c
 
 ## Android 移动端
 
-Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/mobile/`），不再把桌面端的三栏工作台压进手机屏幕：底部 4 个 Tab、单列触控布局、底部弹层，适配 Android 15 的 edge-to-edge 与安全区。检测引擎与桌面端完全共用，生效方式由写入 hosts 改为**本地 VPN 的 DNS 覆盖**——只接管规则内域名（NIKKE 游戏与官方论坛）的解析，不中转其它流量。
+Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/mobile/`），不再把桌面端的三栏工作台压进手机屏幕：底部 4 个 Tab、单列触控布局、底部弹层，适配 Android 15 的 edge-to-edge 与安全区。检测引擎与桌面端完全共用，生效方式由写入 hosts 改为**本地 VPN 的 DNS 覆盖**——只接管规则内域名（NIKKE 游戏、账号平台与官方论坛）的解析，不中转其它流量。
 
 | 加速 | 检测 | 规则 |
 | --- | --- | --- |
@@ -93,9 +113,11 @@ Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/m
 - **检测**：顶部配置条直达检测设置；渐变扫描 Hero 显示雷达进度、当前阶段与实时日志预览（可展开完整日志）；完成后按服务器手风琴展示推荐节点，点域名弹出候选明细（延迟 / 证书 / 测速）。
 - **规则**：分段切换「推荐清单 / 生效规则 / 规则历史」。推荐清单按服务器核对并对比生效规则，底部固定主按钮「应用并启用加速」或「更新生效规则（热加载）」；历史快照可一键回滚，并保留操作记录。
 - **设置**：检测设置（写入模式 / 检测深度 / 按分组勾选域名）、IPv6 候选、cloud 测速路径、内置 DNS 诊断、DNS 接管范围（仅目标游戏 / 全机 DNS）、系统 VPN 设置、浅色 / 深色主题与数据目录。
-- **全机 DNS 模式**：默认仅接管目标游戏（per-app），其它 App 不受影响；如需让浏览器等 App 也命中论坛等加速规则，在「设置 → DNS 接管范围」切换为「全机 DNS」，再停止并重新启用加速。全机模式只改写规则内域名（NIKKE 游戏与官方论坛）的解析，其它域名照常转发系统 DNS，并自动排除本应用避免回环；找不到目标游戏时也会自动使用全机模式。
+- **全机 DNS 模式**：默认仅接管目标游戏（per-app），其它 App 不受影响；如需让浏览器等 App 也命中账号与论坛等加速规则，在「设置 → DNS 接管范围」切换为「全机 DNS」，再停止并重新启用加速。全机模式只改写规则内域名（NIKKE 游戏、账号平台与官方论坛）的解析，其它域名照常转发系统 DNS，并自动排除本应用避免回环；找不到目标游戏时也会自动使用全机模式。
 
-浏览器里也可以直接预览移动端界面：用静态服务器打开 `frontend/mobile.html` 即进入演示模式（URL 加 `vpn=1` 预览加速运行中状态，`page=rules&rtab=history` 直达规则历史，`autoscan=1` 自动跑一次检测，`sheet=accel` 直接打开确认弹层）。界面渲染冒烟测试：`node --test scripts/mobile-ui.test.mjs`。
+在 Android 浏览器中使用账号加速时，选择「核心与账号」完成检测、应用整组推荐规则，并使用「全机 DNS」模式。切换 DNS 接管范围后需停止并重新开启加速。
+
+浏览器里也可以直接预览移动端界面：用静态服务器打开 `frontend/mobile.html` 即进入演示模式（URL 加 `vpn=1` 预览加速运行中状态，`page=rules&rtab=history` 直达规则历史，`autoscan=1` 自动跑一次检测，`sheet=accel` 直接打开确认弹层）。界面渲染与域名覆盖冒烟测试：`node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-ui.test.mjs`。
 
 ## 本地数据文件
 
@@ -148,7 +170,7 @@ $env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
 
 界面预览：用任意静态服务器打开 `frontend/`（例如 `npx serve frontend`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面。
 
-移动端链路：Android 端加载 `frontend/mobile.html`，前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`（或 Kotlin 本地方法 `GetMobileState / StartAccel / StopAccel / ApplyRules / GetRuleHistory / RollbackRules / GetDnsLog / OpenVpnSettings`），原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件；`window.__nikkeBack` 处理系统返回键，`NikkeNative.setSystemBars` 同步状态栏图标深浅。契约与界面测试无需 Android 环境：`node --test scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
+移动端链路：Android 端加载 `frontend/mobile.html`，前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`（或 Kotlin 本地方法 `GetMobileState / StartAccel / StopAccel / ApplyRules / GetRuleHistory / RollbackRules / GetDnsLog / OpenVpnSettings`），原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件；`window.__nikkeBack` 处理系统返回键，`NikkeNative.setSystemBars` 同步状态栏图标深浅。契约与界面测试无需 Android 环境：`node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
 
 GitHub Actions 在 `main` 推送、PR 与 tag 上同时产出 Windows 与 Android 包：Android 作业先用 gomobile 生成 `nikkeengine.aar`，再打 `arm64-v8a` Debug APK（`app-debug.apk`），产物见 Actions Artifacts；打 tag 时 APK 与校验和会附到 Release。
 

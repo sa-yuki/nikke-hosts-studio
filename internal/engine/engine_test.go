@@ -793,6 +793,8 @@ func TestForumDomainsRegistered(t *testing.T) {
 		"sg-community.playerinfinite.com",
 		"sg-gpts.playerinfinite.com",
 		"common-web.intlgame.com",
+		"rumt-sg.com",
+		"na-report.playerinfinite.com",
 	}
 	seen := map[string]bool{}
 	for _, d := range Domains {
@@ -803,7 +805,11 @@ func TestForumDomainsRegistered(t *testing.T) {
 		if !IsValidDomain(d.Domain) {
 			t.Errorf("invalid domain %q", d.Domain)
 		}
-		if len(Seeds[d.Domain]) == 0 {
+		if containsString(ForumDNSOnlyDomains, d.Domain) {
+			if len(Seeds[d.Domain]) != 0 {
+				t.Errorf("DNS-only domain %q must not have unverified fixed seeds", d.Domain)
+			}
+		} else if len(Seeds[d.Domain]) == 0 {
 			t.Errorf("domain %q has no seed", d.Domain)
 		}
 		for _, ip := range Seeds[d.Domain] {
@@ -828,7 +834,7 @@ func TestForumDomainsRegistered(t *testing.T) {
 			t.Errorf("isNikkeHost(%q) = false", host)
 		}
 	}
-	for _, host := range []string{"api.blablalink.com", "sg-community.playerinfinite.com"} {
+	for _, host := range []string{"api.blablalink.com", "sg-community.playerinfinite.com", "rumt-sg.com", "na-report.playerinfinite.com"} {
 		if isEdgeOneDomain(host) {
 			t.Errorf("isEdgeOneDomain(%q) should be false", host)
 		}
@@ -846,6 +852,8 @@ func TestForumHostsRecordsAndClear(t *testing.T) {
 	original := strings.Join([]string{
 		"43.174.32.193 www.blablalink.com",
 		"101.32.174.59 api.blablalink.com",
+		"43.156.86.55 rumt-sg.com",
+		"43.159.190.215 na-report.playerinfinite.com",
 		"43.174.12.42 nikke-jp.com",
 		"127.0.0.1 localhost",
 	}, "\r\n") + "\r\n"
@@ -853,7 +861,7 @@ func TestForumHostsRecordsAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	recs := e.HostsRecords()
-	want := map[string]bool{"www.blablalink.com": true, "api.blablalink.com": true, "nikke-jp.com": true}
+	want := map[string]bool{"www.blablalink.com": true, "api.blablalink.com": true, "nikke-jp.com": true, "rumt-sg.com": true, "na-report.playerinfinite.com": true}
 	if len(recs) != len(want) {
 		t.Fatalf("HostsRecords = %+v", recs)
 	}
@@ -862,11 +870,11 @@ func TestForumHostsRecordsAndClear(t *testing.T) {
 			t.Errorf("unexpected record %+v", r)
 		}
 	}
-	if raw := e.HostsRawLines(); len(raw) != 3 {
+	if raw := e.HostsRawLines(); len(raw) != 5 {
 		t.Errorf("HostsRawLines = %v", raw)
 	}
-	if _, removed := e.clearHosts(); removed != 3 {
-		t.Errorf("clearHosts removed %d, want 3", removed)
+	if _, removed := e.clearHosts(); removed != 5 {
+		t.Errorf("clearHosts removed %d, want 5", removed)
 	}
 	raw, _ := os.ReadFile(hosts)
 	if got := strings.TrimSpace(string(raw)); got != "127.0.0.1 localhost" {

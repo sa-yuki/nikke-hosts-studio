@@ -1,5 +1,6 @@
 // 演示模式：当页面不在 Wails 中运行（window.go 不存在）时启用，
 // 用一份逼真的模拟数据驱动界面，方便预览设计与离线体验。
+import { isManagedHost, hostsLineHasManagedHost } from './core/constants.js';
 
 const DOMAINS = [
   ['nikke-jp.com', '主域名', 'core', false],
@@ -7,6 +8,23 @@ const DOMAINS = [
   ['nikke-en.com', '主域名', 'core', false],
   ['cloud.nikke-kr.com', '资源下载', 'core', true],
   ['cos-dev.nikke-kr.com', '资源下载', 'core', true],
+  ['pass.levelinfinite.com', '账号登录', 'core', false],
+  ['api-pass.levelinfinite.com', '账号 API', 'core', false],
+  ['content.levelinfinite.com', '账号内容', 'core', false],
+  ['sg-act.playerinfinite.com', '账号活动', 'core', false],
+  ['account.levelinfinite.com', '账号站点', 'core', false],
+  ['li-sg.intlgame.com', '登录接口', 'core', false],
+  ['global.captcha.gtimg.com', '验证码静态', 'core', false],
+  ['sg.captcha.qcloud.com', '验证码接口', 'core', false],
+  ['openapi.smartlink.intlgame.com', '账号链接', 'core', false],
+  ['cdn-apac.onetrust.com', 'Cookie 配置', 'core', false],
+  ['geolocation.onetrust.com', 'Cookie 定位', 'core', false],
+  ['cdn.aihelp.net', '客服组件', 'core', false],
+  ['iegg.aihelp.net', '客服接口', 'core', false],
+  ['cdn-go.cn', '监控 SDK', 'core', false],
+  ['sg-dr.intlgame.com', '账号上报', 'core', false],
+  ['www.google-analytics.com', '账号统计', 'core', false],
+  ['www.googletagmanager.com', '统计 SDK', 'core', false],
   ['global-lobby.nikke-kr.com', '国际服网关', 'global', false],
   ['global-match.nikke-kr.com', '国际服网关', 'global', false],
   ['jp-lobby.nikke-kr.com', '日服网关', 'jp', false],
@@ -28,10 +46,19 @@ const DOMAINS = [
   ['sg-community.playerinfinite.com', '社区内容', 'forum', false],
   ['sg-gpts.playerinfinite.com', '社区字体', 'forum', false],
   ['common-web.intlgame.com', '登录 SDK', 'forum', false],
+  ['rumt-sg.com', '论坛性能上报', 'forum', false],
+  ['na-report.playerinfinite.com', '论坛统计上报', 'forum', false],
+  ['privacyportal-apac.onetrust.com', 'Cookie 回执', 'forum', false],
+  ['aws-na.intlgame.com', '国际服登录', 'forum', false],
+  ['aws-na-dr.intlgame.com', '国际服上报', 'forum', false],
+  ['sg.intlgame.com', '港澳台登录', 'forum', false],
+  ['www.youtube.com', '嵌入视频', 'forum', false],
 ].map(([domain, role, group, needSpeed]) => ({ domain, role, group, needSpeed }));
 
-// 与后端 isNikkeHost 口径一致：NIKKE 游戏域名 + 官方论坛相关域名。
-const MANAGED_RE = /nikke|blablalink|playerinfinite|levelinfinite|intlgame/i;
+// 与后端 isNikkeHost 一致：含 nikke 的主机名及域名表中登记的账号 / 论坛依赖。
+function isManagedHostsLine(line) {
+  return hostsLineHasManagedHost(line);
+}
 
 const BASE = 'C:\\Tools\\nikke-hosts-studio';
 
@@ -41,8 +68,35 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
 const V4_POOL = ['43.174.12.42', '43.132.85.192', '43.174.75.53', '175.99.198.179', '43.152.182.96', '108.156.144.16', '18.65.214.31', '18.155.202.10', '18.65.216.36', '43.174.250.69', '43.174.196.205', '43.152.186.225', '43.174.32.193', '43.174.52.35', '43.174.127.245', '101.32.174.59', '150.109.28.70'];
 const V6_POOL = ['240d:c010:81:2:2c00::3c', '240d:c010:81:2:2c00::59', '2600:9000:20ef:fc00:b:7be6:e1c0:93a1', '2600:9000:20ea:3c00:1b:ef38:3680:21', '240d:c010:15c:1::158'];
 
+const PASS_PREFERRED_IPS = {
+  'api-pass.levelinfinite.com': '101.32.174.59',
+  'content.levelinfinite.com': '150.109.28.70',
+  'sg-act.playerinfinite.com': '43.134.152.232',
+  'account.levelinfinite.com': '43.168.117.43',
+  'li-sg.intlgame.com': '43.174.76.9',
+  'global.captcha.gtimg.com': '211.97.81.105',
+  'sg.captcha.qcloud.com': '157.255.202.214',
+  'openapi.smartlink.intlgame.com': '34.160.93.202',
+  'cdn-apac.onetrust.com': '104.18.32.137',
+  'geolocation.onetrust.com': '104.18.32.137',
+  'cdn.aihelp.net': '154.41.93.240',
+  'iegg.aihelp.net': '124.156.173.70',
+  'cdn-go.cn': '211.97.94.62',
+  'sg-dr.intlgame.com': '101.32.113.182',
+  'www.google-analytics.com': '58.254.137.225',
+  'www.googletagmanager.com': '58.254.149.169',
+  'rumt-sg.com': '43.156.86.55',
+  'na-report.playerinfinite.com': '43.159.190.215',
+  'privacyportal-apac.onetrust.com': '104.18.32.137',
+  'aws-na.intlgame.com': '52.9.103.145',
+  'aws-na-dr.intlgame.com': '54.67.42.177',
+  'sg.intlgame.com': '43.153.253.165',
+};
+
 function preferredIP(domain) {
   if (domain === 'cloud.nikke-kr.com') return '13.249.231.3';
+  if (domain === 'pass.levelinfinite.com') return '43.174.53.130';
+  if (PASS_PREFERRED_IPS[domain]) return PASS_PREFERRED_IPS[domain];
   if (domain === 'api.blablalink.com') return '101.32.174.59';
   if (domain === 'sg-community.playerinfinite.com') return '150.109.28.70';
   if (domain === 'common-web.intlgame.com') return '43.174.127.245';
@@ -67,8 +121,8 @@ function pickIPs(domain, needSpeed) {
 function buildResult(domain, role, needSpeed, mode, speed, seedOffset = 0) {
   const r = rng(hash(domain) + seedOffset);
   const isGateway = /-(lobby|match)\.nikke-kr\.com$/.test(domain);
-  const ips = pickIPs(domain, needSpeed).filter((ip) => demo.ipv6Available || !ip.includes(':'));
-  if (!ips.length) ips.push('43.174.12.42');
+  const ips = domain === 'www.youtube.com' ? [] : pickIPs(domain, needSpeed).filter((ip) => demo.ipv6Available || !ip.includes(':'));
+  if (!ips.length && domain !== 'www.youtube.com') ips.push('43.174.12.42');
   const rows = ips.map((ip, i) => {
     const family = ip.includes(':') ? 6 : 4;
     const ms = i === 0 ? 22 + Math.floor(r() * 14) : 58 + Math.floor(r() * (family === 6 ? 120 : 95));
@@ -626,7 +680,7 @@ function parseBackupText(text) {
     if (!isV4 && !isV6) continue;
     for (const host of m[4].trim().split(/\s+/)) {
       const domain = host.toLowerCase().replace(/\.$/, '');
-      if (MANAGED_RE.test(domain)) records.push({ domain, ip, family: isV6 ? 6 : 4 });
+      if (isManagedHost(domain)) records.push({ domain, ip, family: isV6 ? 6 : 4 });
     }
   }
   return { lines, records };
@@ -726,7 +780,7 @@ export function createDemoApi() {
       const text = b.content || DEMO_BACKUP_HOSTS[name] || buildHostsText(demo.rawHostsLines);
       const parsed = parseBackupText(text);
       demo.current = parsed.records;
-      demo.rawHostsLines = parsed.lines.filter((l) => MANAGED_RE.test(l));
+      demo.rawHostsLines = parsed.lines.filter(isManagedHostsLine);
       const log = [`=== ${new Date().toLocaleString('zh-CN')} ===`, `已恢复: ${BASE}\\backup\\${name}`, '已刷新 DNS 缓存'];
       demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1)];
       return { ok: true, cancelled: false, message: '已用该备份替换整个 hosts 文件，并刷新 DNS 缓存', log };
@@ -745,7 +799,7 @@ export function createDemoApi() {
       for (const r of removed) log.push(`  删 ${r.domain.padEnd(28)} ${r.ip}`);
       log.push('已刷新 DNS 缓存');
       demo.current = [];
-      demo.rawHostsLines = (demo.rawHostsLines || []).filter((l) => !MANAGED_RE.test(l));
+      demo.rawHostsLines = (demo.rawHostsLines || []).filter((l) => !isManagedHostsLine(l));
       demo.applyLogTail = [...demo.applyLogTail, ...log.slice(1, 6)];
       demo.backups = [{ name: bakName, path: '', time: new Date().toLocaleString('zh-CN'), size: snapshot.length, modTime: Date.now(), content: snapshot }, ...demo.backups];
       return { ok: true, cancelled: false, message: `已清空 ${removed.length} 条 NIKKE 配置并刷新 DNS 缓存`, log };
