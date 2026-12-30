@@ -178,7 +178,7 @@
   to { transform: rotate(360deg); }
 }
 
-/* Always-dark console with unselectable CSS counter line numbers */
+/* Theme-adaptive console with unselectable CSS counter line numbers */
 .ui-console {
   display: flex;
   flex-direction: column;
@@ -200,6 +200,17 @@
   font-size: var(--ui-font-caption);
   color: var(--ui-console-muted);
   flex: none;
+}
+.ui-console-chip {
+  background: var(--ui-console-chip-bg);
+  color: var(--ui-console-muted);
+}
+.ui-console-btn {
+  color: var(--ui-console-text);
+  background: transparent;
+}
+.ui-console-btn:hover:not(:disabled) {
+  background: var(--ui-console-hover-bg);
 }
 .console-body {
   flex: 1 1 auto;
@@ -229,18 +240,25 @@
   left: 0;
   width: 38px;
   text-align: right;
-  color: #526178;
+  color: var(--ui-console-gutter);
   user-select: none;
   -webkit-user-select: none;
   pointer-events: none;
 }
-/* Scoped severity colors inside always-dark consoles */
-:is(.console-body, .m-log-body, .ui-log-dark) .l-dim { color: #64748b; }
-:is(.console-body, .m-log-body, .ui-log-dark) .l-err { color: #f87171; }
-:is(.console-body, .m-log-body, .ui-log-dark) .l-good { color: #34d399; }
-:is(.console-body, .m-log-body, .ui-log-dark) .l-title { color: #93c5fd; font-weight: 600; }
-:is(.console-body, .m-log-body, .ui-log-dark) .l-accent { color: #c4b5fd; }
-:is(.console-body, .m-log-body, .ui-log-dark) .l-warn { color: #fbbf24; }
+/* Theme-adaptive severity colors inside consoles */
+:is(.console-body, .m-log-body, .ui-log-dark) .l-dim { color: var(--ui-muted); }
+:is(.console-body, .m-log-body, .ui-log-dark) .l-err { color: var(--ui-bad-ink); }
+:is(.console-body, .m-log-body, .ui-log-dark) .l-good { color: var(--ui-ok-ink); }
+:is(.console-body, .m-log-body, .ui-log-dark) .l-title { color: var(--ui-sky-ink); font-weight: 600; }
+:is(.console-body, .m-log-body, .ui-log-dark) .l-accent { color: var(--ui-violet-ink); }
+:is(.console-body, .m-log-body, .ui-log-dark) .l-warn { color: var(--ui-warn-ink); }
+
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-dim { color: #64748b; }
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-err { color: #f87171; }
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-good { color: #34d399; }
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-title { color: #93c5fd; font-weight: 600; }
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-accent { color: #c4b5fd; }
+html[data-theme="dark"] :is(.console-body, .m-log-body, .ui-log-dark) .l-warn { color: #fbbf24; }
 
 /* Expanded logs outside dark console use theme-specific inks */
 .report-log .l-dim { color: var(--ui-muted); }

@@ -265,7 +265,7 @@ function isCurrentHistory(it: { generatedAt?: string; ruleCount: number; mode?: 
             全部 <AppIcon name="chevronRight" :size="13" />
           </button>
         </div>
-        <div v-if="applyLog.length" class="rounded-xl p-2.5 font-mono text-[11.5px] space-y-0.5" style="background: var(--ui-console-bg); color: var(--ui-console-text);">
+        <div v-if="applyLog.length" class="rounded-xl p-2.5 font-mono text-[11.5px] space-y-0.5" style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);">
           <div v-for="(l, i) in applyLog.slice(-6)" :key="i" class="truncate">{{ l }}</div>
         </div>
         <div v-else class="text-[12px] py-2 text-center" style="color: var(--ui-muted);">

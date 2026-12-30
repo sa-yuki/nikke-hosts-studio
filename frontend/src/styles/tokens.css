@@ -80,15 +80,19 @@
   --ui-scroll-thumb: rgba(20, 23, 31, 0.26);
   --ui-scroll-thumb-hover: rgba(20, 23, 31, 0.44);
 
-  /* Shared Dark Console Surface */
-  --ui-console-bg: #111827;
-  --ui-console-head: #0e1422;
-  --ui-console-text: #d5dfed;
-  --ui-console-muted: #94a3b8;
-  --ui-console-border: rgba(148, 163, 184, 0.18);
-  --ui-console-scroll-track: rgba(148, 163, 184, 0.08);
-  --ui-console-scroll-thumb: #55657d;
-  --ui-console-scroll-thumb-hover: #7487a3;
+  /* Theme-Adaptive Console Surface */
+  --ui-console-bg: #f8fafc;
+  --ui-console-head: #f1f5f9;
+  --ui-console-text: #1e293b;
+  --ui-console-title: #0f172a;
+  --ui-console-muted: #64748b;
+  --ui-console-gutter: #94a3b8;
+  --ui-console-chip-bg: rgba(15, 23, 42, 0.06);
+  --ui-console-hover-bg: rgba(15, 23, 42, 0.08);
+  --ui-console-border: #e2e8f0;
+  --ui-console-scroll-track: rgba(15, 23, 42, 0.04);
+  --ui-console-scroll-thumb: rgba(15, 23, 42, 0.22);
+  --ui-console-scroll-thumb-hover: rgba(15, 23, 42, 0.38);
 
   /* Typography (Local UI + Genuine Monospace First) */
   --ui-font-sans: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
@@ -179,6 +183,16 @@ html[data-theme="dark"] {
 
   --ui-console-bg: #0c121e;
   --ui-console-head: #090e18;
+  --ui-console-text: #d5dfed;
+  --ui-console-title: #e2e8f0;
+  --ui-console-muted: #94a3b8;
+  --ui-console-gutter: #526178;
+  --ui-console-chip-bg: rgba(255, 255, 255, 0.09);
+  --ui-console-hover-bg: rgba(255, 255, 255, 0.1);
+  --ui-console-border: rgba(148, 163, 184, 0.18);
+  --ui-console-scroll-track: rgba(148, 163, 184, 0.08);
+  --ui-console-scroll-thumb: #55657d;
+  --ui-console-scroll-thumb-hover: #7487a3;
 }
 
 /* Dynamic Scroll-Overflow Edge Fades (sticky containers excluded) */

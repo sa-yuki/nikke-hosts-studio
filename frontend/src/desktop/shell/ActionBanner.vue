@@ -46,7 +46,7 @@ const toneClass = computed(() => {
     <div
       v-if="action.log?.length"
       class="action-log w-full max-h-36 overflow-y-auto rounded-lg px-3 py-2 font-mono text-[12px] leading-relaxed"
-      style="background: var(--ui-console-bg); color: var(--ui-console-text);"
+      style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);"
     >
       <div v-for="(line, i) in action.log" :key="i" class="whitespace-pre-wrap break-all">{{ line }}</div>
     </div>

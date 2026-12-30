@@ -310,11 +310,11 @@ const resultSummary = computed(() => {
           展开 <AppIcon name="chevronRight" :size="13" />
         </button>
       </div>
-      <div class="ui-log-dark rounded-xl p-2.5 font-mono text-[11.5px] leading-relaxed" style="background: var(--ui-console-bg); color: var(--ui-console-text);">
+      <div class="ui-log-dark rounded-xl p-2.5 font-mono text-[11.5px] leading-relaxed" style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);">
         <template v-if="logTail.length">
           <div v-for="(line, i) in logTail" :key="i" class="truncate" :class="logClass(line)">{{ line }}</div>
         </template>
-        <div v-else class="text-center py-3 text-[#94a3b8]">
+        <div v-else class="text-center py-3" style="color: var(--ui-console-muted);">
           {{ scanning ? '正在检测中，日志会实时滚动显示' : '检测日志会实时显示在这里' }}
         </div>
       </div>

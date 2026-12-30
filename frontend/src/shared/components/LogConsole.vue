@@ -55,14 +55,14 @@ function handleCopy() {
     <header class="ui-console-head">
       <div class="flex items-center gap-2 min-w-0">
         <AppIcon name="terminal" :size="14" />
-        <span class="font-mono font-medium text-[#cbd5e1] truncate">{{ title }}</span>
-        <span class="px-1.5 py-0.5 rounded bg-white/10 text-[11px] font-mono text-[#cbd5e1]">
+        <span class="font-mono font-medium truncate" style="color: var(--ui-console-title);">{{ title }}</span>
+        <span class="ui-console-chip px-1.5 py-0.5 rounded text-[11px] font-mono">
           {{ lines.length }} 行
         </span>
       </div>
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] text-[#cbd5e1] hover:bg-white/10 disabled:opacity-40 cursor-pointer border-0 bg-transparent transition-colors"
+        class="ui-console-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] disabled:opacity-40 cursor-pointer border-0 transition-colors"
         data-action="copy-log"
         :disabled="!lines.length"
         @click="handleCopy"
@@ -88,12 +88,12 @@ function handleCopy() {
           :class="logClass(line)"
         >{{ line || ' ' }}</div>
       </template>
-      <div v-else class="flex flex-col items-center justify-center text-center h-full min-h-[160px] px-6 py-8 text-[#94a3b8] gap-2">
-        <span class="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-[#94a3b8]">
+      <div v-else class="flex flex-col items-center justify-center text-center h-full min-h-[160px] px-6 py-8 gap-2" style="color: var(--ui-console-muted);">
+        <span class="ui-console-chip w-10 h-10 rounded-xl flex items-center justify-center">
           <AppIcon :name="emptyIcon" :size="20" />
         </span>
-        <b class="text-[13.5px] font-semibold text-[#e2e8f0]">{{ emptyTitle }}</b>
-        <span v-if="emptyDesc" class="text-[12.5px] max-w-[440px] leading-relaxed text-[#94a3b8]">{{ emptyDesc }}</span>
+        <b class="text-[13.5px] font-semibold" style="color: var(--ui-console-title);">{{ emptyTitle }}</b>
+        <span v-if="emptyDesc" class="text-[12.5px] max-w-[440px] leading-relaxed" style="color: var(--ui-console-muted);">{{ emptyDesc }}</span>
       </div>
     </div>
   </section>

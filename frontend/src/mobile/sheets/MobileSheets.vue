@@ -315,11 +315,11 @@ const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.de
     tall
     @close="mobileStore.closeSheet()"
   >
-    <div class="m-log-body rounded-xl p-3 font-mono text-[11.5px] leading-relaxed min-h-[200px]" style="background: var(--ui-console-bg); color: var(--ui-console-text);">
+    <div class="m-log-body rounded-xl p-3 font-mono text-[11.5px] leading-relaxed min-h-[200px]" style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);">
       <template v-if="activeLogLines.length">
         <div v-for="(l, i) in activeLogLines" :key="i" class="whitespace-pre-wrap break-all" :class="logClass(l)">{{ l || ' ' }}</div>
       </template>
-      <div v-else class="text-center py-8 text-[#94a3b8]">{{ isDefaultsLogSheet ? '本次体检还没有日志输出' : '本次检测还没有日志输出' }}</div>
+      <div v-else class="text-center py-8" style="color: var(--ui-console-muted);">{{ isDefaultsLogSheet ? '本次体检还没有日志输出' : '本次检测还没有日志输出' }}</div>
     </div>
     <template #footer>
       <div class="grid grid-cols-2 gap-2">
@@ -341,11 +341,11 @@ const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.de
     tall
     @close="mobileStore.closeSheet()"
   >
-    <div class="m-log-body rounded-xl p-3 font-mono text-[11.5px] leading-relaxed min-h-[200px]" style="background: var(--ui-console-bg); color: var(--ui-console-text);">
+    <div class="m-log-body rounded-xl p-3 font-mono text-[11.5px] leading-relaxed min-h-[200px]" style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);">
       <template v-if="applyLogLines.length">
         <div v-for="(l, i) in applyLogLines" :key="i" class="whitespace-pre-wrap break-all">{{ l || ' ' }}</div>
       </template>
-      <div v-else class="text-center py-8 text-[#94a3b8]">还没有操作记录</div>
+      <div v-else class="text-center py-8" style="color: var(--ui-console-muted);">还没有操作记录</div>
     </div>
     <template #footer>
       <div class="grid grid-cols-2 gap-2">

@@ -106,7 +106,7 @@ async function handleSaveSpeed() {
           <b class="text-[14px]">外观与主题</b>
         </div>
         <p class="m-0 text-[12.5px]" style="color: var(--ui-muted);">
-          支持跟随 Windows 系统偏好，或手动固定浅色 / 深色工作台界面；日志终端始终保持高对比深色底。
+          支持跟随 Windows 系统偏好，或手动固定浅色 / 深色工作台界面；日志终端会随主题同步切换浅色或深色底。
         </p>
         <div class="grid grid-cols-3 gap-2">
           <button
