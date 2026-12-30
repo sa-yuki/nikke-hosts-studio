@@ -191,21 +191,84 @@ func buildStashOverride(desc string, grouped []domainIPs, directDomains []string
 	return b.String()
 }
 
-func buildClashOverride(desc string, grouped []domainIPs, directDomains []string, includeDirect bool) string {
+func encodeQueryValue(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}
+
+func jsQuote(s string) string {
 	var b strings.Builder
-	b.WriteString("# " + moduleDisplayName + " · Clash / Mihomo 覆写片段（" + desc + "）\n")
-	b.WriteString("dns:\n")
-	b.WriteString("  use-hosts: true\n")
-	b.WriteString("hosts:\n")
-	writeYAMLHosts(&b, "  ", grouped)
-	if includeDirect && len(directDomains) > 0 {
-		b.WriteString("rules:\n")
-		for _, d := range directDomains {
-			b.WriteString("  - DOMAIN,")
-			b.WriteString(d)
-			b.WriteString(",DIRECT\n")
+	b.WriteByte('\'')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '\'':
+			b.WriteString(`\'`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			b.WriteRune(r)
 		}
 	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+func buildClashOverrideJS(desc string, grouped []domainIPs, directDomains []string, includeDirect bool) string {
+	var b strings.Builder
+	b.WriteString("// " + moduleDisplayName + " · Clash / Mihomo 覆写脚本（" + desc + "）\n")
+	b.WriteString("// 适用于 Clash Mi（添加覆写 → JS）、Clash Verge Rev、Mihomo Party：合并 hosts 并前插 DIRECT，不覆盖原订阅规则\n")
+	b.WriteString("function main(config) {\n")
+	b.WriteString("  if (!config || typeof config !== 'object') config = {};\n")
+	b.WriteString("  if (!config.dns || typeof config.dns !== 'object') config.dns = {};\n")
+	b.WriteString("  config.dns['use-hosts'] = true;\n")
+	b.WriteString("  var extraHosts = {\n")
+	for _, g := range grouped {
+		b.WriteString("    ")
+		b.WriteString(jsQuote(g.domain))
+		b.WriteString(": ")
+		if len(g.ips) == 1 {
+			b.WriteString(jsQuote(g.ips[0]))
+		} else {
+			b.WriteByte('[')
+			for i, ip := range g.ips {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(jsQuote(ip))
+			}
+			b.WriteByte(']')
+		}
+		b.WriteString(",\n")
+	}
+	b.WriteString("  };\n")
+	b.WriteString("  if (!config.hosts || typeof config.hosts !== 'object') config.hosts = {};\n")
+	b.WriteString("  for (var host in extraHosts) {\n")
+	b.WriteString("    if (Object.prototype.hasOwnProperty.call(extraHosts, host)) {\n")
+	b.WriteString("      config.hosts[host] = extraHosts[host];\n")
+	b.WriteString("    }\n")
+	b.WriteString("  }\n")
+	if includeDirect && len(directDomains) > 0 {
+		b.WriteString("  var directRules = [\n")
+		for _, d := range directDomains {
+			b.WriteString("    ")
+			b.WriteString(jsQuote("DOMAIN," + d + ",DIRECT"))
+			b.WriteString(",\n")
+		}
+		b.WriteString("  ];\n")
+		b.WriteString("  var existing = Array.isArray(config.rules) ? config.rules : [];\n")
+		b.WriteString("  var seen = {};\n")
+		b.WriteString("  for (var i = 0; i < directRules.length; i++) seen[directRules[i]] = true;\n")
+		b.WriteString("  var merged = directRules.slice();\n")
+		b.WriteString("  for (var j = 0; j < existing.length; j++) {\n")
+		b.WriteString("    if (!seen[existing[j]]) merged.push(existing[j]);\n")
+		b.WriteString("  }\n")
+		b.WriteString("  config.rules = merged;\n")
+	}
+	b.WriteString("  return config;\n")
+	b.WriteString("}\n")
 	return b.String()
 }
 
@@ -225,6 +288,8 @@ func buildClashProfile(desc string, grouped []domainIPs, directDomains []string,
 	b.WriteString("    - 119.29.29.29\n")
 	b.WriteString("hosts:\n")
 	writeYAMLHosts(&b, "  ", grouped)
+	b.WriteString("proxies: []\n")
+	b.WriteString("proxy-groups: []\n")
 	b.WriteString("rules:\n")
 	if includeDirect {
 		for _, d := range directDomains {
@@ -247,10 +312,10 @@ func buildEgernModule(desc string, grouped []domainIPs, directDomains []string, 
 	if includeDirect && len(directDomains) > 0 {
 		b.WriteString("rules:\n")
 		for _, d := range directDomains {
-			b.WriteString("  - type: domain\n")
-			b.WriteString("    match: ")
-			b.WriteString(d)
-			b.WriteString("\n    policy: DIRECT\n")
+			b.WriteString("  - domain:\n")
+			b.WriteString("      match: ")
+			b.WriteString(yamlQuote(d))
+			b.WriteString("\n      policy: DIRECT\n")
 		}
 	}
 	return b.String()
@@ -264,7 +329,7 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 	iniText := buildINIModule(desc, grouped, directDomains, includeDirect)
 	stashText := buildStashOverride(desc, grouped, directDomains, includeDirect)
 	clashProfileText := buildClashProfile(desc, grouped, directDomains, includeDirect)
-	clashOverrideText := buildClashOverride(desc, grouped, directDomains, includeDirect)
+	clashOverrideText := buildClashOverrideJS(desc, grouped, directDomains, includeDirect)
 	egernText := buildEgernModule(desc, grouped, directDomains, includeDirect)
 
 	directCount := 0
@@ -290,7 +355,7 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 			Category: "clash",
 			Filename: "nikke-hosts.stoverride",
 			Content:  stashText,
-			Hint:     "Clash 内核覆写模块，自动合并 hosts 并将直连规则置顶，不影响原有订阅。",
+			Hint:     "iPhone 相机扫码一键拉起 Stash 安装覆写，自动合并 hosts 并将直连规则置顶，不影响原有订阅。",
 		},
 		{
 			ID:       "clash-profile",
@@ -298,15 +363,15 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 			Category: "clash",
 			Filename: "nikke-hosts-clash-profile.yaml",
 			Content:  clashProfileText,
-			Hint:     "适合 Clash Mi 等未配机场订阅的场景，扫码直导后即可纯直连加速。",
+			Hint:     "适合 Clash Mi 等未配机场订阅的场景：在 Clash Mi「添加配置 → 扫描二维码」扫配置链接码，或用 iPhone 相机扫通用网页引导码一键拉起。",
 		},
 		{
 			ID:       "clash-override",
-			Label:    "Clash 覆写片段",
+			Label:    "Clash 覆写脚本",
 			Category: "clash",
-			Filename: "nikke-hosts-clash-override.yaml",
+			Filename: "nikke-hosts-clash-override.js",
 			Content:  clashOverrideText,
-			Hint:     "适合已有订阅的 Clash Mi / Mihomo 用户，复制覆写链接或 YAML 合并到现有配置。",
+			Hint:     "适合已有订阅的 Clash Mi（添加覆写 → JS）/ Clash Verge / Mihomo Party 用户，自动合并 hosts 并前插直连规则，不会覆盖原订阅分流。",
 		},
 		{
 			ID:       "surge",
@@ -314,7 +379,7 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 			Category: "surge",
 			Filename: "nikke-hosts.sgmodule",
 			Content:  iniText,
-			Hint:     "扫码一键安装 Surge 模块，同名覆盖更新，不改动主配置。",
+			Hint:     "用 iPhone 相机扫码一键拉起 Surge 安装模块，同名覆盖更新，不改动主配置。",
 		},
 		{
 			ID:       "loon",
@@ -322,7 +387,7 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 			Category: "surge",
 			Filename: "nikke-hosts.plugin",
 			Content:  iniText,
-			Hint:     "扫码一键安装 Loon 插件，导入后开启插件即可生效。",
+			Hint:     "用 iPhone 相机扫码一键拉起 Loon 安装插件，导入后开启插件即可生效。",
 		},
 		{
 			ID:       "egern",
@@ -330,7 +395,7 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 			Category: "egern",
 			Filename: "nikke-hosts-egern.yaml",
 			Content:  egernText,
-			Hint:     "扫码一键安装 Egern 模块，通过 dns.hosts 与直连规则生效。",
+			Hint:     "用 iPhone 相机扫码一键拉起 Egern 安装模块，通过 dns.hosts 与直连规则生效。",
 		},
 	}
 	return artifacts, directCount, excluded
@@ -338,16 +403,17 @@ func BuildModuleArtifacts(snapshot Snapshot, source string, includeDirect bool) 
 
 func attachArtifactURLs(artifacts []ModuleClientArtifact, baseURL string) []ModuleClientArtifact {
 	out := make([]ModuleClientArtifact, len(artifacts))
+	encName := encodeQueryValue(moduleDisplayName)
 	for i, a := range artifacts {
 		a.FileURL = baseURL + a.Filename
-		enc := url.QueryEscape(a.FileURL)
+		enc := encodeQueryValue(a.FileURL)
 		switch a.ID {
 		case "shadowrocket":
 			a.InstallURL = "shadowrocket://install?module=" + enc
 		case "stash":
 			a.InstallURL = "stash://install-override?url=" + enc
 		case "clash-profile":
-			a.InstallURL = "clash://install-config?url=" + enc
+			a.InstallURL = "clash://install-config?url=" + enc + "&name=" + encName
 		case "clash-override":
 			a.InstallURL = ""
 		case "surge":
@@ -355,7 +421,7 @@ func attachArtifactURLs(artifacts []ModuleClientArtifact, baseURL string) []Modu
 		case "loon":
 			a.InstallURL = "loon://import?plugin=" + enc
 		case "egern":
-			a.InstallURL = "egern:/modules/new?name=" + url.QueryEscape(moduleDisplayName) + "&url=" + enc
+			a.InstallURL = "egern:/modules/new?name=" + encName + "&url=" + enc
 		}
 		out[i] = a
 	}
@@ -434,7 +500,8 @@ h1{font-size:18px;margin:0 0 4px}
       <div class="item-top"><span class="name">{{.Label}}</span><span class="file">{{.Filename}}</span></div>
       <p class="hint">{{.Hint}}</p>
       <div class="actions">
-        {{if .InstallHref}}<a class="btn primary" href="{{.InstallHref}}">一键导入 {{.Label}}</a>{{end}}
+        {{if .AltInstallHref}}<a class="btn primary" href="{{.AltInstallHref}}">{{.AltInstallLabel}}</a>{{end}}
+        {{if .InstallHref}}<a class="btn{{if not .AltInstallHref}} primary{{end}}" href="{{.InstallHref}}">一键导入 {{.Label}}</a>{{end}}
         <a class="btn" href="{{.FileHref}}">下载文件</a>
         <button class="btn" type="button" data-copy="{{.FileURL}}">复制链接</button>
       </div>
@@ -471,12 +538,14 @@ document.querySelectorAll('[data-copy]').forEach(function(btn){
 </html>`))
 
 type landingItem struct {
-	Label       string
-	Filename    string
-	Hint        string
-	FileURL     string
-	FileHref    template.URL
-	InstallHref template.URL
+	Label           string
+	Filename        string
+	Hint            string
+	FileURL         string
+	FileHref        template.URL
+	InstallHref     template.URL
+	AltInstallLabel string
+	AltInstallHref  template.URL
 }
 
 func renderLandingHTML(snapshot Snapshot, source string, artifacts []ModuleClientArtifact) []byte {
@@ -501,6 +570,10 @@ func renderLandingHTML(snapshot Snapshot, source string, artifacts []ModuleClien
 			FileHref:    template.URL(a.Filename),
 			InstallHref: template.URL(a.InstallURL),
 		}
+		if a.ID == "clash-profile" && a.FileURL != "" {
+			item.AltInstallLabel = "一键导入 Clash Mi"
+			item.AltInstallHref = template.URL("clashmi://install-config?url=" + encodeQueryValue(a.FileURL) + "&name=" + encodeQueryValue(moduleDisplayName))
+		}
 		switch a.Category {
 		case "surge":
 			data.SurgeItems = append(data.SurgeItems, item)
@@ -523,6 +596,8 @@ func buildModuleBundle(snapshot Snapshot, source string, includeDirect bool, bas
 		ct := "text/plain; charset=utf-8"
 		if strings.HasSuffix(a.Filename, ".yaml") || strings.HasSuffix(a.Filename, ".stoverride") {
 			ct = "text/yaml; charset=utf-8"
+		} else if strings.HasSuffix(a.Filename, ".js") {
+			ct = "application/javascript; charset=utf-8"
 		}
 		label := a.Label
 		if a.Filename == "nikke-hosts.sgmodule" {
@@ -682,6 +757,9 @@ func (s *moduleHTTPService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", file.contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, target))
+	if target == "nikke-hosts-clash-profile.yaml" {
+		w.Header().Set("Profile-Title", moduleDisplayName)
+	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(file.content)

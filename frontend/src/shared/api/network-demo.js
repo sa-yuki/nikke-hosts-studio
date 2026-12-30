@@ -63,14 +63,38 @@ function buildDemoArtifacts(snap, source, includeDirect, baseUrl = '') {
       ? `rules:\n${directDomains.map((d) => `  - DOMAIN,${d},DIRECT`).join('\n')}\n`
       : '');
 
+  const jsHosts = grouped
+    .map((g) => `    ${yamlQuote(g.domain)}: ${g.ips.length === 1 ? yamlQuote(g.ips[0]) : `[${g.ips.map(yamlQuote).join(', ')}]`},`)
+    .join('\n');
   const clashOverride =
-    `# NIKKE Hosts Studio · Clash / Mihomo 覆写片段（${desc}）\ndns:\n  use-hosts: true\nhosts:\n${buildDemoYAMLHosts('  ', grouped)}` +
+    `// NIKKE Hosts Studio · Clash / Mihomo 覆写脚本（${desc}）\n` +
+    '// 适用于 Clash Mi（添加覆写 → JS）、Clash Verge Rev、Mihomo Party：合并 hosts 并前插 DIRECT，不覆盖原订阅规则\n' +
+    'function main(config) {\n' +
+    "  if (!config || typeof config !== 'object') config = {};\n" +
+    "  if (!config.dns || typeof config.dns !== 'object') config.dns = {};\n" +
+    "  config.dns['use-hosts'] = true;\n" +
+    `  var extraHosts = {\n${jsHosts}\n  };\n` +
+    "  if (!config.hosts || typeof config.hosts !== 'object') config.hosts = {};\n" +
+    '  for (var host in extraHosts) {\n' +
+    '    if (Object.prototype.hasOwnProperty.call(extraHosts, host)) {\n' +
+    '      config.hosts[host] = extraHosts[host];\n' +
+    '    }\n' +
+    '  }\n' +
     (includeDirect && directDomains.length
-      ? `rules:\n${directDomains.map((d) => `  - DOMAIN,${d},DIRECT`).join('\n')}\n`
-      : '');
+      ? `  var directRules = [\n${directDomains.map((d) => `    ${yamlQuote(`DOMAIN,${d},DIRECT`)},`).join('\n')}\n  ];\n` +
+        '  var existing = Array.isArray(config.rules) ? config.rules : [];\n' +
+        '  var seen = {};\n' +
+        '  for (var i = 0; i < directRules.length; i++) seen[directRules[i]] = true;\n' +
+        '  var merged = directRules.slice();\n' +
+        '  for (var j = 0; j < existing.length; j++) {\n' +
+        '    if (!seen[existing[j]]) merged.push(existing[j]);\n' +
+        '  }\n' +
+        '  config.rules = merged;\n'
+      : '') +
+    '  return config;\n}\n';
 
   const clashProfile =
-    `# NIKKE Hosts Studio · Clash / Mihomo 独立直连配置（无需代理节点）\n# ${desc}\nmode: rule\nipv6: true\ndns:\n  enable: true\n  ipv6: true\n  use-hosts: true\n  enhanced-mode: redir-host\n  nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\nhosts:\n${buildDemoYAMLHosts('  ', grouped)}rules:\n` +
+    `# NIKKE Hosts Studio · Clash / Mihomo 独立直连配置（无需代理节点）\n# ${desc}\nmode: rule\nipv6: true\ndns:\n  enable: true\n  ipv6: true\n  use-hosts: true\n  enhanced-mode: redir-host\n  nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\nhosts:\n${buildDemoYAMLHosts('  ', grouped)}proxies: []\nproxy-groups: []\nrules:\n` +
     (includeDirect && directDomains.length
       ? `${directDomains.map((d) => `  - DOMAIN,${d},DIRECT`).join('\n')}\n`
       : '') +
@@ -79,17 +103,17 @@ function buildDemoArtifacts(snap, source, includeDirect, baseUrl = '') {
   const egern =
     `name: NIKKE Hosts Studio\ndescription: ${desc}\ndns:\n  hosts:\n${buildDemoYAMLHosts('    ', grouped)}` +
     (includeDirect && directDomains.length
-      ? `rules:\n${directDomains.map((d) => `  - type: domain\n    match: ${d}\n    policy: DIRECT`).join('\n')}\n`
+      ? `rules:\n${directDomains.map((d) => `  - domain:\n      match: ${yamlQuote(d)}\n      policy: DIRECT`).join('\n')}\n`
       : '');
 
   const base = [
     { id: 'shadowrocket', label: 'Shadowrocket', category: 'surge', filename: 'nikke-hosts.sgmodule', content: ini, hint: 'iPhone 相机或小火箭扫一扫即可安装模块；无需代理节点，开直连或配置模式均生效。' },
-    { id: 'stash', label: 'Stash', category: 'clash', filename: 'nikke-hosts.stoverride', content: stash, hint: 'Clash 内核覆写模块，自动合并 hosts 并将直连规则置顶，不影响原有订阅。' },
-    { id: 'clash-profile', label: 'Clash 独立直连', category: 'clash', filename: 'nikke-hosts-clash-profile.yaml', content: clashProfile, hint: '适合 Clash Mi 等未配机场订阅的场景，扫码直导后即可纯直连加速。' },
-    { id: 'clash-override', label: 'Clash 覆写片段', category: 'clash', filename: 'nikke-hosts-clash-override.yaml', content: clashOverride, hint: '适合已有订阅的 Clash Mi / Mihomo 用户，复制覆写链接或 YAML 合并到现有配置。' },
-    { id: 'surge', label: 'Surge', category: 'surge', filename: 'nikke-hosts.sgmodule', content: ini, hint: '扫码一键安装 Surge 模块，同名覆盖更新，不改动主配置。' },
-    { id: 'loon', label: 'Loon', category: 'surge', filename: 'nikke-hosts.plugin', content: ini, hint: '扫码一键安装 Loon 插件，导入后开启插件即可生效。' },
-    { id: 'egern', label: 'Egern', category: 'egern', filename: 'nikke-hosts-egern.yaml', content: egern, hint: '扫码一键安装 Egern 模块，通过 dns.hosts 与直连规则生效。' },
+    { id: 'stash', label: 'Stash', category: 'clash', filename: 'nikke-hosts.stoverride', content: stash, hint: 'iPhone 相机扫码一键拉起 Stash 安装覆写，自动合并 hosts 并将直连规则置顶，不影响原有订阅。' },
+    { id: 'clash-profile', label: 'Clash 独立直连', category: 'clash', filename: 'nikke-hosts-clash-profile.yaml', content: clashProfile, hint: '适合 Clash Mi 等未配机场订阅的场景：在 Clash Mi「添加配置 → 扫描二维码」扫配置链接码，或用 iPhone 相机扫通用网页引导码一键拉起。' },
+    { id: 'clash-override', label: 'Clash 覆写脚本', category: 'clash', filename: 'nikke-hosts-clash-override.js', content: clashOverride, hint: '适合已有订阅的 Clash Mi（添加覆写 → JS）/ Clash Verge / Mihomo Party 用户，自动合并 hosts 并前插直连规则，不会覆盖原订阅分流。' },
+    { id: 'surge', label: 'Surge', category: 'surge', filename: 'nikke-hosts.sgmodule', content: ini, hint: '用 iPhone 相机扫码一键拉起 Surge 安装模块，同名覆盖更新，不改动主配置。' },
+    { id: 'loon', label: 'Loon', category: 'surge', filename: 'nikke-hosts.plugin', content: ini, hint: '用 iPhone 相机扫码一键拉起 Loon 安装插件，导入后开启插件即可生效。' },
+    { id: 'egern', label: 'Egern', category: 'egern', filename: 'nikke-hosts-egern.yaml', content: egern, hint: '用 iPhone 相机扫码一键拉起 Egern 安装模块，通过 dns.hosts 与直连规则生效。' },
   ];
 
   const artifacts = base.map((a) => {
@@ -99,7 +123,7 @@ function buildDemoArtifacts(snap, source, includeDirect, baseUrl = '') {
     let installUrl = '';
     if (a.id === 'shadowrocket') installUrl = `shadowrocket://install?module=${enc}`;
     else if (a.id === 'stash') installUrl = `stash://install-override?url=${enc}`;
-    else if (a.id === 'clash-profile') installUrl = `clash://install-config?url=${enc}`;
+    else if (a.id === 'clash-profile') installUrl = `clash://install-config?url=${enc}&name=${encodeURIComponent('NIKKE Hosts Studio')}`;
     else if (a.id === 'surge') installUrl = `surge:///install-module?url=${enc}`;
     else if (a.id === 'loon') installUrl = `loon://import?plugin=${enc}`;
     else if (a.id === 'egern') installUrl = `egern:/modules/new?name=${encodeURIComponent('NIKKE Hosts Studio')}&url=${enc}`;
@@ -129,7 +153,7 @@ export function createNetworkDemo(readState) {
     { pid: 4096, name: 'nikke.exe', path: 'D:\\Games\\NIKKE\\nikke.exe', created: '10', role: 'game', candidate: true },
     { pid: 8192, name: 'nikke_launcher.exe', path: 'D:\\Games\\NIKKE\\nikke_launcher.exe', created: '20', role: 'launcher', candidate: true },
   ];
-  const adapter = { id: 'demo-lan', ip: '192.168.1.20', name: 'WLAN', private: true, prefix: '192.168.1.0/24', dns: ['192.168.1.1'] };
+  const adapter = { id: 'demo-lan', ip: '10.111.222.20', name: 'WLAN', private: true, prefix: '10.111.222.0/24', dns: ['10.111.222.1'] };
 
   const snapshot = async (source = 'hosts') => {
     const state = await readState();
@@ -281,7 +305,7 @@ export function createNetworkDemo(readState) {
           forwarded: 20,
           failed: 0,
           clients: [{
-            ip: '192.168.1.32',
+            ip: '10.111.222.32',
             lastSeen: Date.now(),
             lastHit: Date.now(),
             lastDomain: 'cloud.nikke-kr.com.',
@@ -298,7 +322,7 @@ export function createNetworkDemo(readState) {
           moduleShare = {
             ...moduleShare,
             downloads: 1,
-            lastClientIp: '192.168.1.32',
+            lastClientIp: '10.111.222.32',
             lastFormat: 'Shadowrocket / Surge',
             lastDownloadAt: Date.now(),
           };

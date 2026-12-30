@@ -55,7 +55,7 @@ const MODULE_CLIENT_OPTIONS: Array<{ id: ModuleClientID; label: string; group: s
   { id: 'shadowrocket', label: 'Shadowrocket', group: 'Surge 系' },
   { id: 'stash', label: 'Stash', group: 'Clash 内核' },
   { id: 'clash-profile', label: 'Clash 独立直连', group: 'Clash 内核' },
-  { id: 'clash-override', label: 'Clash 覆写片段', group: 'Clash 内核' },
+  { id: 'clash-override', label: 'Clash 覆写脚本', group: 'Clash 内核' },
   { id: 'surge', label: 'Surge', group: 'Surge 系' },
   { id: 'loon', label: 'Loon', group: 'Surge 系' },
   { id: 'egern', label: 'Egern', group: 'Egern' },
@@ -96,7 +96,17 @@ const moduleQrValue = computed(() => {
     return moduleShare.value.landingUrl || '';
   }
   const art = selectedArtifact.value;
+  if (art?.id === 'clash-profile') {
+    return art.fileUrl || moduleShare.value.landingUrl || '';
+  }
   return art?.installUrl || art?.fileUrl || moduleShare.value.landingUrl || '';
+});
+
+const moduleQrModeClientLabel = computed(() => {
+  const art = selectedArtifact.value;
+  if (!art) return '文件链接码';
+  if (art.id === 'clash-profile') return '配置链接码';
+  return art.installUrl ? `${art.label} 直达码` : '文件链接码';
 });
 
 const moduleQrCaption = computed(() => {
@@ -105,10 +115,16 @@ const moduleQrCaption = computed(() => {
   }
   const art = selectedArtifact.value;
   if (!art) return '';
-  if (art.installUrl) {
-    return `iPhone 相机或 ${art.label} 扫一扫直接拉起导入`;
+  if (art.id === 'clash-profile') {
+    return '请用 Clash Mi「添加配置 → 扫描二维码」扫此码（直接填入 HTTP 订阅链接）；若用 iPhone 系统相机扫码，请切换到「通用网页引导码」一键拉起';
   }
-  return '扫码获取覆写 YAML 链接，在 Clash Mi / Mihomo 覆写设置中添加远程覆写或粘贴原文';
+  if (art.id === 'shadowrocket') {
+    return '使用 iPhone 系统相机或 Shadowrocket 首页左上角扫一扫直接拉起安装模块';
+  }
+  if (art.installUrl) {
+    return `请使用 iPhone 系统相机扫一扫直接拉起 ${art.label} 安装（不要在 App 内部 URL 扫码框中扫描）`;
+  }
+  return '扫码获取 JS 覆写脚本链接，在 Clash Mi（添加覆写 → JS）/ Clash Verge / Mihomo Party 中添加远程覆写，自动合并 hosts 并前插直连规则而不覆盖原订阅';
 });
 
 const moduleDirectCount = computed(() => {
@@ -525,7 +541,7 @@ const RECOVERY_COPY = '恢复网络：iPhone 设置 → Wi-Fi → 当前网络�
                   :class="{ active: desktopStore.state.moduleQrMode === 'client' }"
                   @click="desktopStore.state.moduleQrMode = 'client'"
                 >
-                  {{ selectedArtifact?.installUrl ? `${selectedArtifact.label} 直达码` : '文件链接码' }}
+                  {{ moduleQrModeClientLabel }}
                 </button>
                 <button
                   type="button"
@@ -637,15 +653,15 @@ const RECOVERY_COPY = '恢复网络：iPhone 设置 → Wi-Fi → 当前网络�
           <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[12.5px]">
             <div class="p-3 rounded-xl border space-y-1" style="background: var(--ui-surface-subtle); border-color: var(--ui-border);">
               <b>Shadowrocket / Surge / Loon</b>
-              <p class="m-0" style="color: var(--ui-muted);">扫直达码或通用引导码一键安装模块。即使没有外网代理节点，在小火箭开启「直连」或「配置」模式即可仅按 hosts 加速；下次重扫会自动覆盖同名模块。</p>
+              <p class="m-0" style="color: var(--ui-muted);">用 iPhone 系统相机扫直达码或通用引导码一键拉起安装（Shadowrocket 也支持首页左上角扫一扫）。即使没有外网代理节点，在小火箭开启「直连」或「配置」模式即可仅按 hosts 加速；下次重扫会自动覆盖同名模块。</p>
             </div>
             <div class="p-3 rounded-xl border space-y-1" style="background: var(--ui-surface-subtle); border-color: var(--ui-border);">
               <b>Stash / Clash Mi（Clash / Mihomo 内核）</b>
-              <p class="m-0" style="color: var(--ui-muted);">Stash 扫码一键安装 .stoverride 覆写，自动合并 hosts 不破坏原订阅。Clash Mi 无订阅时选「Clash 独立直连」一键导入；已有订阅时选「Clash 覆写片段」添加到配置覆写。</p>
+              <p class="m-0" style="color: var(--ui-muted);">Stash 用 iPhone 系统相机扫码一键安装 .stoverride 覆写，自动合并 hosts 不破坏原订阅。Clash Mi 无订阅时选「Clash 独立直连」，用 Clash Mi「添加配置 → 扫描二维码」扫配置链接码（或用 iPhone 相机扫「通用网页引导码」一键拉起）；已有订阅时选「Clash 覆写脚本」（.js）添加到覆写，自动合并 hosts 并前插直连规则而不覆盖原分流。</p>
             </div>
             <div class="p-3 rounded-xl border space-y-1" style="background: var(--ui-surface-subtle); border-color: var(--ui-border);">
               <b>Egern</b>
-              <p class="m-0" style="color: var(--ui-muted);">扫码一键安装 .yaml 模块，通过 dns.hosts 映射与直连规则生效，不影响其它分流策略。</p>
+              <p class="m-0" style="color: var(--ui-muted);">用 iPhone 系统相机扫码一键拉起安装 .yaml 模块，通过 dns.hosts 映射与直连规则生效，不影响其它分流策略。</p>
             </div>
             <div class="p-3 rounded-xl border space-y-1" style="background: var(--ui-surface-subtle); border-color: var(--ui-border);">
               <b>安全与离线说明</b>

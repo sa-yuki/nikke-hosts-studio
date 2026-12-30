@@ -90,11 +90,36 @@ test('module share demo supports multi-client iOS formats, sources, stale reject
   const stash = prev.artifacts.find((a) => a.id === 'stash');
   assert.match(stash.content, /'jp-lobby\.nikke-kr\.com': '2402:4e00::1'/);
   assert.doesNotMatch(stash.content, /www\.youtube\.com,DIRECT/);
+  const egern = prev.artifacts.find((a) => a.id === 'egern');
+  assert.match(egern.content, /- domain:\n      match: 'nikke-jp\.com'\n      policy: DIRECT/);
+  assert.doesNotMatch(egern.content, /type: domain/);
+  const clashOverride = prev.artifacts.find((a) => a.id === 'clash-override');
+  assert.equal(clashOverride.filename, 'nikke-hosts-clash-override.js');
+  assert.match(clashOverride.content, /function main\(config\)/);
+  assert.match(clashOverride.content, /'DOMAIN,nikke-jp\.com,DIRECT'/);
+  assert.doesNotMatch(clashOverride.content, /www\.youtube\.com,DIRECT/);
+  const runMain = new Function(`${clashOverride.content}; return main;`)();
+  const merged = runMain({
+    dns: { enable: true },
+    hosts: { 'existing.example': '1.1.1.1' },
+    rules: ['DOMAIN,nikke-jp.com,DIRECT', 'MATCH,PROXY'],
+  });
+  assert.equal(merged.dns.enable, true);
+  assert.equal(merged.dns['use-hosts'], true);
+  assert.equal(merged.hosts['existing.example'], '1.1.1.1');
+  assert.equal(merged.hosts['nikke-jp.com'], '43.174.12.42');
+  assert.deepEqual(merged.rules, [
+    'DOMAIN,jp-lobby.nikke-kr.com,DIRECT',
+    'DOMAIN,nikke-jp.com,DIRECT',
+    'MATCH,PROXY',
+  ]);
 
   const recPrev = await api.previewModuleShare({ source: 'recommended', includeDirectRules: false });
   assert.equal(recPrev.source, 'recommended');
   assert.equal(recPrev.directRuleCount, 0);
   const clashProfile = recPrev.artifacts.find((a) => a.id === 'clash-profile');
+  assert.match(clashProfile.content, /proxies: \[\]/);
+  assert.match(clashProfile.content, /proxy-groups: \[\]/);
   assert.match(clashProfile.content, /MATCH,DIRECT/);
   assert.doesNotMatch(clashProfile.content, /DOMAIN,cloud\.nikke-kr\.com,DIRECT/);
 
@@ -110,6 +135,8 @@ test('module share demo supports multi-client iOS formats, sources, stale reject
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'shadowrocket').installUrl.startsWith('shadowrocket://install?module='));
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'stash').installUrl.startsWith('stash://install-override?url='));
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'clash-profile').installUrl.startsWith('clash://install-config?url='));
+  const netVue = await readFile(new URL('../frontend/src/desktop/views/NetworkWorkspace.vue', import.meta.url), 'utf8');
+  assert.match(netVue, /art\?\.id === 'clash-profile'[\s\S]*?art\.fileUrl/);
 
   await api.stopModuleShare();
   const after = await api.getDesktopState();

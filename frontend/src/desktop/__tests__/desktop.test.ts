@@ -95,7 +95,7 @@ describe('Desktop 5 workspaces', () => {
     expect(sharingText).toContain('Shadowrocket');
     expect(sharingText).toContain('Stash');
     expect(sharingText).toContain('Clash 独立直连');
-    expect(sharingText).toContain('Clash 覆写片段');
+    expect(sharingText).toContain('Clash 覆写脚本');
     expect(sharingText).toContain('Surge');
     expect(sharingText).toContain('Loon');
     expect(sharingText).toContain('Egern');
@@ -117,14 +117,14 @@ describe('Desktop 5 workspaces', () => {
         status: 'running',
         source: 'hosts',
         includeDirectRules: true,
-        adapter: { id: 'lan', ip: '192.168.1.20', name: 'WLAN', private: true },
+        adapter: { id: 'lan', ip: '10.111.222.20', name: 'WLAN', private: true },
         port: 18923,
-        landingUrl: 'http://192.168.1.20:18923/m/abcdef/',
+        landingUrl: 'http://10.111.222.20:18923/m/abcdef/',
         snapshot: { id: '1234567890abcdef', entries: [{ domain: 'cloud.nikke-kr.com', ip: '43.174.12.42', family: 4 }], domains: 1 },
         directRuleCount: 1,
         excludedDirect: ['www.youtube.com'],
         downloads: 1,
-        lastClientIp: '192.168.1.32',
+        lastClientIp: '10.111.222.32',
         lastFormat: 'Stash',
         lastDownloadAt: Date.now(),
         artifacts: [
@@ -134,8 +134,8 @@ describe('Desktop 5 workspaces', () => {
             category: 'surge',
             filename: 'nikke-hosts.sgmodule',
             content: '#!name=NIKKE Hosts Studio\n[Host]\ncloud.nikke-kr.com = 43.174.12.42\n',
-            fileUrl: 'http://192.168.1.20:18923/m/abcdef/nikke-hosts.sgmodule',
-            installUrl: 'shadowrocket://install?module=http%3A%2F%2F192.168.1.20%3A18923%2Fm%2Fabcdef%2Fnikke-hosts.sgmodule',
+            fileUrl: 'http://10.111.222.20:18923/m/abcdef/nikke-hosts.sgmodule',
+            installUrl: 'shadowrocket://install?module=http%3A%2F%2F10.111.222.20%3A18923%2Fm%2Fabcdef%2Fnikke-hosts.sgmodule',
             hint: '小火箭扫码安装',
           },
           {
@@ -144,9 +144,19 @@ describe('Desktop 5 workspaces', () => {
             category: 'clash',
             filename: 'nikke-hosts.stoverride',
             content: "name: NIKKE Hosts Studio\nhosts:\n  'cloud.nikke-kr.com': '43.174.12.42'\n",
-            fileUrl: 'http://192.168.1.20:18923/m/abcdef/nikke-hosts.stoverride',
-            installUrl: 'stash://install-override?url=http%3A%2F%2F192.168.1.20%3A18923%2Fm%2Fabcdef%2Fnikke-hosts.stoverride',
+            fileUrl: 'http://10.111.222.20:18923/m/abcdef/nikke-hosts.stoverride',
+            installUrl: 'stash://install-override?url=http%3A%2F%2F10.111.222.20%3A18923%2Fm%2Fabcdef%2Fnikke-hosts.stoverride',
             hint: 'Stash 覆写模块',
+          },
+          {
+            id: 'clash-profile',
+            label: 'Clash 独立直连',
+            category: 'clash',
+            filename: 'nikke-hosts-clash-profile.yaml',
+            content: "proxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n",
+            fileUrl: 'http://10.111.222.20:18923/m/abcdef/nikke-hosts-clash-profile.yaml',
+            installUrl: 'clash://install-config?url=http%3A%2F%2F10.111.222.20%3A18923%2Fm%2Fabcdef%2Fnikke-hosts-clash-profile.yaml&name=NIKKE%20Hosts%20Studio',
+            hint: 'Clash Mi 扫码直导',
           },
         ],
       },
@@ -161,6 +171,11 @@ describe('Desktop 5 workspaces', () => {
     expect(desktopStore.state.moduleClientId).toBe('stash');
     expect(w.text()).toContain('nikke-hosts.stoverride');
     expect(w.text()).toContain('Stash 直达码');
+
+    await w.find('[data-module-client="clash-profile"]').trigger('click');
+    expect(desktopStore.state.moduleClientId).toBe('clash-profile');
+    expect(w.text()).toContain('nikke-hosts-clash-profile.yaml');
+    expect(w.text()).toContain('配置链接码');
 
     await w.find('[data-qr-mode="landing"]').trigger('click');
     expect(desktopStore.state.moduleQrMode).toBe('landing');

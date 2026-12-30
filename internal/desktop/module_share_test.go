@@ -64,22 +64,25 @@ func TestBuildModuleArtifactsFormatsAndDirectExclusions(t *testing.T) {
 		t.Fatalf("unexpected rules in stash:\n%s", stash)
 	}
 
-	// Clash standalone profile & override.
+	// Clash standalone profile & JS override script.
 	clashProfile := byID["clash-profile"].Content
-	if !strings.Contains(clashProfile, "use-hosts: true\n") || !strings.Contains(clashProfile, "enhanced-mode: redir-host\n") || !strings.Contains(clashProfile, "  - MATCH,DIRECT\n") {
+	if !strings.Contains(clashProfile, "use-hosts: true\n") || !strings.Contains(clashProfile, "enhanced-mode: redir-host\n") || !strings.Contains(clashProfile, "proxies: []\n") || !strings.Contains(clashProfile, "proxy-groups: []\n") || !strings.Contains(clashProfile, "  - MATCH,DIRECT\n") {
 		t.Fatalf("invalid clash standalone profile:\n%s", clashProfile)
 	}
 	clashOverride := byID["clash-override"].Content
-	if !strings.Contains(clashOverride, "dns:\n  use-hosts: true\n") || strings.Contains(clashOverride, "MATCH,DIRECT") {
-		t.Fatalf("invalid clash override snippet:\n%s", clashOverride)
+	if byID["clash-override"].Filename != "nikke-hosts-clash-override.js" {
+		t.Fatalf("unexpected clash override filename: %q", byID["clash-override"].Filename)
+	}
+	if !strings.Contains(clashOverride, "function main(config)") || !strings.Contains(clashOverride, "config.dns['use-hosts'] = true;") || !strings.Contains(clashOverride, "'jp-lobby.nikke-kr.com': ['43.174.250.69', '2402:4e00::1']") || !strings.Contains(clashOverride, "'DOMAIN,cloud.nikke-kr.com,DIRECT'") || strings.Contains(clashOverride, "www.youtube.com,DIRECT") {
+		t.Fatalf("invalid clash JS override:\n%s", clashOverride)
 	}
 
-	// Egern YAML: dns.hosts and structured rules.
+	// Egern YAML: dns.hosts and official externally-tagged domain rules.
 	egern := byID["egern"].Content
 	if !strings.Contains(egern, "dns:\n  hosts:\n    'cloud.nikke-kr.com': '43.174.12.42'\n") {
 		t.Fatalf("invalid egern dns.hosts:\n%s", egern)
 	}
-	if !strings.Contains(egern, "  - type: domain\n    match: cloud.nikke-kr.com\n    policy: DIRECT\n") || strings.Contains(egern, "match: www.youtube.com") {
+	if !strings.Contains(egern, "  - domain:\n      match: 'cloud.nikke-kr.com'\n      policy: DIRECT\n") || strings.Contains(egern, "type: domain") || strings.Contains(egern, "www.youtube.com") && strings.Contains(egern, "match: 'www.youtube.com'") {
 		t.Fatalf("invalid egern rules:\n%s", egern)
 	}
 
@@ -94,9 +97,13 @@ func TestBuildModuleArtifactsFormatsAndDirectExclusions(t *testing.T) {
 			if strings.Contains(a.Content, "[Rule]") {
 				t.Fatalf("%s should omit [Rule] when direct disabled", a.ID)
 			}
-		case "stash", "clash-override", "egern":
+		case "stash", "egern":
 			if strings.Contains(a.Content, "\nrules:\n") {
 				t.Fatalf("%s should omit rules when direct disabled", a.ID)
+			}
+		case "clash-override":
+			if strings.Contains(a.Content, "directRules") || strings.Contains(a.Content, "DOMAIN,") {
+				t.Fatalf("clash-override should omit directRules when direct disabled:\n%s", a.Content)
 			}
 		case "clash-profile":
 			if !strings.Contains(a.Content, "  - MATCH,DIRECT\n") || strings.Contains(a.Content, "DOMAIN,cloud.nikke-kr.com,DIRECT") {
@@ -134,10 +141,22 @@ func TestModuleHTTPServiceSecurityRoutesAndReload(t *testing.T) {
 		t.Fatalf("landing status %d", resp.StatusCode)
 	}
 	landingText := string(landingBody)
-	for _, want := range []string{"shadowrocket://install?module=", "stash://install-override?url=", "clash://install-config?url=", "surge:///install-module?url=", "loon://import?plugin=", "egern:/modules/new?"} {
+	for _, want := range []string{
+		"shadowrocket://install?module=",
+		"stash://install-override?url=",
+		"clashmi://install-config?url=",
+		"clash://install-config?url=",
+		"name=NIKKE%20Hosts%20Studio",
+		"surge:///install-module?url=",
+		"loon://import?plugin=",
+		"egern:/modules/new?name=NIKKE%20Hosts%20Studio&amp;url=",
+	} {
 		if !strings.Contains(landingText, want) {
 			t.Fatalf("landing page missing %q", want)
 		}
+	}
+	if strings.Contains(landingText, "NIKKE+Hosts+Studio") {
+		t.Fatalf("landing page must encode spaces as %%20 instead of '+' for iOS URLComponents")
 	}
 	if svc.state().Downloads != 0 {
 		t.Fatal("visiting landing page should not count as module download")
@@ -159,7 +178,7 @@ func TestModuleHTTPServiceSecurityRoutesAndReload(t *testing.T) {
 		"nikke-hosts.plugin",
 		"nikke-hosts.stoverride",
 		"nikke-hosts-clash-profile.yaml",
-		"nikke-hosts-clash-override.yaml",
+		"nikke-hosts-clash-override.js",
 		"nikke-hosts-egern.yaml",
 	} {
 		r, err := http.Get(st.LandingURL + filename)
@@ -170,6 +189,12 @@ func TestModuleHTTPServiceSecurityRoutesAndReload(t *testing.T) {
 		r.Body.Close()
 		if r.StatusCode != http.StatusOK || !strings.Contains(string(body), "43.174.12.42") {
 			t.Fatalf("route %s status=%d body=%s", filename, r.StatusCode, string(body))
+		}
+		if filename == "nikke-hosts-clash-profile.yaml" && r.Header.Get("Profile-Title") != moduleDisplayName {
+			t.Fatalf("clash profile missing Profile-Title header, got %q", r.Header.Get("Profile-Title"))
+		}
+		if filename == "nikke-hosts-clash-override.js" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/javascript") {
+			t.Fatalf("clash JS override wrong content-type: %q", r.Header.Get("Content-Type"))
 		}
 	}
 	after := svc.state()
