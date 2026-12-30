@@ -14,8 +14,8 @@ MAX_SIZE=1048576
 # 只检查这些扩展名的内容（其余视为二进制跳过）
 is_text_file() {
     case "$1" in
-        *.md|*.txt|*.ps1|*.json|*.csv|*.yml|*.yaml|*.toml|*.cfg|*.ini|\
-        *.js|*.ts|*.css|*.html|*.go|*.mod|*.sum) return 0 ;;
+        *.md|*.txt|*.ps1|*.sh|*.json|*.csv|*.yml|*.yaml|*.toml|*.cfg|*.ini|*.properties|\
+        *.js|*.mjs|*.cjs|*.ts|*.vue|*.css|*.html|*.xml|*.go|*.mod|*.sum|*.kt|*.kts) return 0 ;;
         */.gitignore|.gitignore|LICENSE|LICENSE.*) return 0 ;;
         *) return 1 ;;
     esac
@@ -27,8 +27,8 @@ SECRET_RE='(AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{20,
 # 弱规则：私网 IP / 本机用户路径。Go 源码与测试夹具会用到保留网段示例，跳过 .go 文件。
 WEAK_RE='(^|[^0-9])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3})([^0-9]|$)|[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9_-]+'
 
-# 白名单：这些内容不算泄露
-WHITELIST_RE='127\.0\.0\.1|0\.0\.0\.0|10\.111\.222\.|@users\.noreply\.github\.com|@example\.(com|org)|<[^>]*>'
+# 白名单：仅放行明确的本地环回 / 虚拟 DNS / 文档占位符，不再用 <[^>]*> 误放行整行 HTML/Vue/TS 泛型
+WHITELIST_RE='127\.0\.0\.1|0\.0\.0\.0|10\.111\.222\.|@users\.noreply\.github\.com|@example\.(com|org)|your[-_](token|key|secret|password)|<(token|key|secret|password|your[-_a-z]+)>'
 
 files=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR 2>/dev/null) || exit 1
 [ -n "$files" ] || exit 0
@@ -59,12 +59,13 @@ while IFS= read -r f; do
     [ -n "$f" ] || continue
     is_text_file "$f" || continue
     git cat-file -e ":$f" 2>/dev/null || continue
-    text=$(git show ":$f" 2>/dev/null | grep -aEv "$WHITELIST_RE")
-    hits=$(printf '%s\n' "$text" | grep -aniE "$SECRET_RE")
+    raw=$(git show ":$f" 2>/dev/null)
+    # 先带原始行号匹配，再用白名单过滤命中行，确保行号准确不偏移
+    hits=$(printf '%s\n' "$raw" | grep -aniE "$SECRET_RE" | grep -aEv "$WHITELIST_RE")
     case "$f" in
         *.go) ;;
         *)
-            weak=$(printf '%s\n' "$text" | grep -aniE "$WEAK_RE")
+            weak=$(printf '%s\n' "$raw" | grep -aniE "$WEAK_RE" | grep -aEv "$WHITELIST_RE")
             if [ -n "$weak" ]; then
                 if [ -n "$hits" ]; then
                     hits="${hits}
@@ -91,8 +92,8 @@ done <<EOF
 $files
 EOF
 
-# ---- 3. 大小写冲突 ----
-conflicts=$(printf '%s\n' "$files" | awk '
+# ---- 3. 大小写冲突（同时比对暂存区与已有跟踪文件） ----
+conflicts=$({ git -c core.quotepath=false ls-files 2>/dev/null; printf '%s\n' "$files"; } | sort -u | awk '
     {
         low = tolower($0)
         if (low in seen && seen[low] != $0) {

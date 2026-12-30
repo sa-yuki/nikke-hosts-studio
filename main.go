@@ -15,10 +15,11 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/sa-yuki/nikke-hosts-studio/internal/desktop"
 	"github.com/sa-yuki/nikke-hosts-studio/internal/engine"
 )
 
-//go:embed frontend/*
+//go:embed all:frontend/dist
 var assets embed.FS
 
 // windowBackground 按系统浅色 / 深色偏好设置 WebView 初始背景色，
@@ -38,8 +39,12 @@ func windowBackground() *options.RGBA {
 }
 
 func main() {
+	if desktop.RunHelper(os.Args) {
+		return
+	}
 	paths := engine.DefaultPaths()
 	app := &App{}
+	app.desktop = desktop.New(paths.Hosts, paths.Recommended)
 	app.engine = engine.New(paths, func(event string, data any) {
 		if app.ctx != nil {
 			runtime.EventsEmit(app.ctx, event, data)
@@ -51,7 +56,7 @@ func main() {
 		return
 	}
 
-	frontend, err := fs.Sub(assets, "frontend")
+	frontend, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -67,13 +72,16 @@ func main() {
 			Theme: windows.SystemDefault,
 		},
 		AssetServer: &assetserver.Options{Assets: frontend},
-		OnStartup:        app.startup,
+		OnStartup:   app.startup,
 		OnBeforeClose: func(ctx context.Context) bool {
 			app.engine.Cancel()
+			app.desktop.Close()
 			return false
 		},
 		Bind: []interface{}{app},
 	}); err != nil {
+		app.desktop.Close()
 		log.Fatal(err)
 	}
+	app.desktop.Close()
 }

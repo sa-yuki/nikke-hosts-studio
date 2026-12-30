@@ -1,8 +1,10 @@
 module github.com/sa-yuki/nikke-hosts-studio
 
-go 1.23.0
+go 1.24.0
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
+	github.com/miekg/dns v1.1.68
 	github.com/wailsapp/wails/v2 v2.11.0
 	golang.org/x/sys v0.33.0
 )

@@ -4,7 +4,7 @@
 #   release\nikke-hosts-studio.zip   exe + docs
 #   release\SHA256SUMS.txt         checksums
 #
-# Requirements: Go 1.23+, Wails CLI v2 (installed automatically if missing)
+# Requirements: Go 1.24+, Node.js 22+, Wails CLI v2 (installed automatically if missing)
 # Usage: powershell -ExecutionPolicy Bypass -File build.ps1
 # ---------------------------------------------------------------------------
 $ErrorActionPreference = "Stop"
@@ -19,7 +19,7 @@ function Find-Go {
     foreach ($cand in @("C:\Program Files\Go\bin\go.exe", "D:\develop\go\bin\go.exe")) {
         if (Test-Path $cand) { return $cand }
     }
-    throw "Go not found. Install Go 1.23+ and add it to PATH."
+    throw "Go not found. Install Go 1.24+ and add it to PATH."
 }
 
 $go = Find-Go
@@ -49,12 +49,28 @@ if (-not (Test-Path (Join-Path $root "assets\app.ico"))) { throw "assets\app.ico
 New-Item -ItemType Directory -Force -Path (Join-Path $root "build\windows") | Out-Null
 Copy-Item (Join-Path $root "assets\app.ico") (Join-Path $root "build\windows\icon.ico") -Force
 
+Write-Host "==> Build frontend (Vite + Vue 3)" -ForegroundColor Cyan
+$npm = Get-Command npm -ErrorAction SilentlyContinue
+if (-not $npm) { throw "npm not found. Install Node.js 22+ and add it to PATH." }
+Push-Location (Join-Path $root "frontend")
+try {
+    & $npm.Source ci
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+    & $npm.Source run typecheck
+    if ($LASTEXITCODE -ne 0) { throw "frontend typecheck failed" }
+    & $npm.Source run build
+    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+} finally {
+    Pop-Location
+}
+
 Write-Host "==> Run Go unit tests" -ForegroundColor Cyan
 & $go test ./...
 if ($LASTEXITCODE -ne 0) { throw "Go tests failed" }
 
 Write-Host "==> Build desktop app" -ForegroundColor Cyan
-& $wailsExe build -platform windows/amd64 -clean
+# Pass -s (skip frontend build) since we already ran npm ci + typecheck + build above
+& $wailsExe build -platform windows/amd64 -clean -s
 if ($LASTEXITCODE -ne 0) { throw "wails build failed" }
 $built = Join-Path $root "build\bin\$appName.exe"
 if (-not (Test-Path $built)) { throw "Missing build output: $built" }
@@ -67,7 +83,6 @@ Copy-Item $built $exeOut -Force
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item $exeOut $stage -Force
-Copy-Item (Join-Path $root "docs\使用说明.txt") $stage -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "README.md") $stage -Force -ErrorAction SilentlyContinue
 
 $zipPath = Join-Path $outDir "nikke-hosts-studio.zip"

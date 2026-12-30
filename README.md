@@ -37,7 +37,7 @@ Level Infinite Pass 账号入口及相关页面依赖默认参与检测。点击
 
 嵌入视频的 `www.youtube.com` 也已登记，但不提供未经验证的固定 IP：检测只使用当时的解析结果，要求 TLS 证书和 `/iframe_api` 资源均可用。当前网络下播放器请求失败时会跳过该域名，保留原记录；论坛 DNS 加速不保证第三方视频能够播放。
 
-界面使用原生 HTML / CSS / ES Modules，无前端构建步骤；提供深色 / 浅色两套主题，默认跟随 Windows 系统偏好，也可在顶栏手动切换。
+界面使用 **Vue 3 + TypeScript + Vite + Tailwind CSS v4** 构建（构建产物内嵌至可执行文件与 APK）；提供深色 / 浅色两套主题，默认跟随系统偏好，也可在顶栏手动切换。
 
 > 以上为 Windows 桌面端（`frontend/index.html`）的页面。Android 版使用独立的一套移动端界面（`frontend/mobile.html`），详见 [Android 移动端](#android-移动端)。
 
@@ -95,7 +95,7 @@ Level Infinite Pass 账号入口及相关页面依赖默认参与检测。点击
 
 ## Android 移动端
 
-Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/mobile/`），不再把桌面端的三栏工作台压进手机屏幕：底部 4 个 Tab、单列触控布局、底部弹层，适配 Android 15 的 edge-to-edge 与安全区。检测引擎与桌面端完全共用，生效方式由写入 hosts 改为**本地 VPN 的 DNS 覆盖**——只接管规则内域名（NIKKE 游戏、账号平台与官方论坛）的解析，不中转其它流量。
+Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/src/mobile/`），不再把桌面端的三栏工作台压进手机屏幕：底部 4 个 Tab、单列触控布局、底部弹层，适配 Android 15 的 edge-to-edge 与安全区。检测引擎与桌面端完全共用，生效方式由写入 hosts 改为**本地 VPN 的 DNS 覆盖**——只接管规则内域名（NIKKE 游戏、账号平台与官方论坛）的解析，不中转其它流量。
 
 | 加速 | 检测 | 规则 |
 | --- | --- | --- |
@@ -117,7 +117,18 @@ Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/m
 
 在 Android 浏览器中使用账号加速时，选择「核心与账号」完成检测、应用整组推荐规则，并使用「全机 DNS」模式。切换 DNS 接管范围后需停止并重新开启加速。
 
-浏览器里也可以直接预览移动端界面：用静态服务器打开 `frontend/mobile.html` 即进入演示模式（URL 加 `vpn=1` 预览加速运行中状态，`page=rules&rtab=history` 直达规则历史，`autoscan=1` 自动跑一次检测，`sheet=accel` 直接打开确认弹层）。界面渲染与域名覆盖冒烟测试：`node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-ui.test.mjs`。
+浏览器里也可以直接预览移动端界面：运行 `npm --prefix frontend run dev` 后打开 `/mobile.html` 即进入演示模式（URL 加 `vpn=1` 预览加速运行中状态，`page=rules&rtab=history` 直达规则历史，`autoscan=1` 自动跑一次检测，`sheet=accel` 直接打开确认弹层）。前端单测与域名覆盖冒烟测试：`npm --prefix frontend test` 与 `node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs scripts/network-ui.test.mjs`。
+
+## Windows 实时速度与手机共享
+
+在「监测与共享」开启「实时监测」，选择实际下载的游戏、启动器及下载子进程，必要时确认 Windows 管理员授权。界面每秒显示接收速率、各远端 IP 的流量和最近 60 秒趋势。进程的其他请求和协议开销也可能计入，读数与游戏补丁进度或磁盘写入速度有差异。多个域名共用 IP 时只显示关联信息。未运行、采样中、丢事件和采集失败分别显示状态，原检测台的主动测速保留。
+
+「共享给手机」提供两种方式（与实时监测相互独立）：
+
+- **iOS 代理模块（推荐）**：针对手机已装 **Shadowrocket（小火箭）、Stash、Clash Mi / Mihomo、Surge、Loon、Egern** 的 iOS 用户。支持从「当前 hosts」或「最近推荐清单」（免改电脑 hosts）生成标准模块 / 覆写文件（`.sgmodule` / `.stoverride` / `.yaml` / `.plugin`），默认附带 `DIRECT` 直连规则并自动排除 YouTube / Google 统计等第三方域名。离线复制原文或保存文件无需管理员权限；开启局域网扫码分发后在专用网络临时高位端口提供所有客户端格式与通用 Safari 引导页（同子网 + 随机令牌防护，退出自动清理防火墙）。手机扫码导入后即可停止分发或关闭电脑，**不会断网**，外出使用 5G 同样有效；Clash / Mihomo 同时提供「独立直连配置」（无订阅直接可用）与「覆写片段」（合并已有订阅）。
+- **局域网 DNS（免 App 备选）**：从当前 hosts 筛选已登记域名。选择可信的 Windows 专用网络网卡，预览并确认后启动本地 DNS。手机连接同一网络并手动填写显示的 DNS 地址，可查看映射命中、空答案、普通转发和失败。写入、清空或恢复电脑 hosts 后，需再次预览确认才更新共享规则。手机下载直接连接服务器，电脑只提供 DNS；部分 Android 机型需静态 IP 才能修改 Wi-Fi DNS，私人 DNS、加密 DNS、VPN 和路由器 IPv6 DNS 可能绕过共享。电脑退出、睡眠、关机或换 IP 后，手机可能无法解析普通网站，请提前保存原设置并在停止前恢复。
+
+本版本已完成本地协议、多客户端格式生成、HTTP 子网/令牌守卫、身份与速率归属测试。真实游戏下载进程和 iPhone/Android 与路由器的兼容情况仍需实机验证。技术方案见 [规划](docs/live-speed-and-lan-dns-plan.md)。
 
 ## 本地数据文件
 
@@ -145,11 +156,13 @@ Android 版使用独立的移动端界面（`frontend/mobile.html` + `frontend/m
 
 ## 从源码构建
 
-需要 Windows、Go 1.23+、Wails CLI v2 与 WebView2 运行时。
+需要 Windows、Go 1.24+、Node.js 22+、Wails CLI v2 与 WebView2 运行时。
 
 ```powershell
 git clone https://github.com/sa-yuki/nikke-hosts-studio.git
 cd nikke-hosts-studio
+npm --prefix frontend ci
+npm --prefix frontend run build
 go test ./...
 wails build -platform windows/amd64
 # 产物：build\bin\nikke-hosts-studio.exe
@@ -168,9 +181,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 $env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
 ```
 
-界面预览：用任意静态服务器打开 `frontend/`（例如 `npx serve frontend`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面。
+界面预览：运行 `npm --prefix frontend run dev`（或先 `build` 再 `preview`），脱离 Wails 时会自动进入演示模式，用模拟数据驱动全部页面（`/` 为桌面端，`/mobile.html` 为移动端）。
 
-移动端链路：Android 端加载 `frontend/mobile.html`，前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`（或 Kotlin 本地方法 `GetMobileState / StartAccel / StopAccel / ApplyRules / GetRuleHistory / RollbackRules / GetDnsLog / OpenVpnSettings`），原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件；`window.__nikkeBack` 处理系统返回键，`NikkeNative.setSystemBars` 同步状态栏图标深浅。契约与界面测试无需 Android 环境：`node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
+移动端链路：Android 端加载构建后的 `frontend/dist/mobile.html`，前端通过 `window.NikkeNative.invoke(requestId, method, reqJSON)` 调用 `mobile.Engine.Call`（或 Kotlin 本地方法 `GetMobileState / StartAccel / StopAccel / ApplyRules / GetRuleHistory / RollbackRules / GetDnsLog / OpenVpnSettings / SetDnsMode`），原生侧用 `window.__nikkeMobile.resolve / event` 回包与推送事件；`window.__nikkeBack` 处理系统返回键，`NikkeNative.setSystemBars` 同步状态栏图标深浅。契约与界面测试无需 Android 环境：`npm --prefix frontend test` 及 `node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs scripts/network-ui.test.mjs`；构建 Android 壳（需 Android SDK / NDK、Gradle、JDK 17+）：`powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1`。
 
 GitHub Actions 在 `main` 推送、PR 与 tag 上同时产出 Windows 与 Android 包：Android 作业先用 gomobile 生成 `nikkeengine.aar`，再打 `arm64-v8a` Debug APK（`app-debug.apk`），产物见 Actions Artifacts；打 tag 时 APK 与校验和会附到 Release。
 
@@ -189,17 +202,17 @@ internal/engine/         纯 Go 检测引擎
   hosts_apply_other.go       非 Windows 桩：写入流程返回明确错误，由平台加速层接管
   catalog_windows.go / catalog_other.go  游戏日志扫描（Windows）/ 空实现（Android 等走云端清单回退）
   defaults.go / extras.go    地址体检、状态汇总、IPv6 候选、测速路径
-mobile/                   Android gomobile 封装（JSON 调用 + 事件回调，不含 Windows 逻辑）
-android/                  Android 最小 WebView 壳（MainActivity + EngineBridge，加载 frontend/mobile.html 并接 mobile/）
-frontend/                原生 HTML / CSS / ES Modules 界面（内嵌进 exe）
-  index.html / app.js    桌面端入口：store、渲染调度、启动流程与 demo 查询参数
-  core/                  常量 / 图标 / DOM 辅助 / 选择器 / store / 初始 state / 主题 / 外壳 / 通用组件
-  views/                 7 个页面视图（scan / config / recommend / hosts / backups / defaults / settings）
-  actions/               异步动作（workflow / settings）、弹窗（modal / preview）、事件委托（events）
-  mobile.html / mobile/  Android 专用移动端界面：4 Tab（加速 / 检测 / 规则 / 设置）、底部弹层、独立设计系统
-  api.js                 三端桥适配（Wails / Android NikkeNative / 演示模式），无 DOM 依赖
+internal/desktop/        Windows 实时下载速度监测（ETW）与局域网 DNS 共享服务
+mobile/                  Android gomobile 封装（JSON 调用 + 事件回调，不含 Windows 逻辑）
+android/                 Android 最小 WebView 壳（MainActivity + EngineBridge，加载构建后的 mobile.html 并接 mobile/）
+frontend/                Vue 3 + TypeScript + Vite + Tailwind CSS v4 界面（构建产物 frontend/dist/ 内嵌进 exe / APK）
+  index.html / mobile.html   桌面端与移动端双入口
+  src/desktop/               桌面端工作台（DesktopApp、desktopStore、视图、弹窗、外壳与 Vitest 测试）
+  src/mobile/                Android 移动端界面（4 Tab 视图、子页面、底部弹层、mobileStore 与 Vitest 测试）
+  src/shared/                共享层（三端桥 api/bridge.js、演示数据、domains 常量、selectors、stores、通用组件与 composables）
+  src/styles/                共享设计 Token（tokens.css）、基础样式（base.css）与桌面/移动样式
 assets/                  应用图标
-scripts/                 预提交钩子与安装脚本、桥契约测试与移动端界面渲染测试
+scripts/                 预提交钩子与安装脚本、Android 构建脚本、桥契约与域名覆盖测试
 ```
 
 ## 设计来源与致谢

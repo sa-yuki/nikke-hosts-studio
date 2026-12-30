@@ -30,22 +30,26 @@ powershell -ExecutionPolicy Bypass -File scripts\install-hooks.ps1
 - `internal/engine/`：纯 Go 检测引擎（DNS/DoH、TLS、Range 测速、NKDB 解密、扫描、hosts 写入与提权、体检）。修改检测逻辑改这里，并在 `internal/engine/engine_test.go` 补测试。
   - 平台分层：Windows 专属代码放 `hosts_apply_windows.go`（UAC、`ipconfig`）与 `catalog_windows.go`（游戏日志 / 安装目录路径）；非 Windows 由 `hosts_apply_other.go`、`catalog_other.go` 提供同名桩（写 hosts 返回明确错误、日志扫描返回空，检测走云端清单回退）。
   - 改动后除 Windows 全量构建外，请确认 `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./internal/engine ./mobile` 仍可通过。
+- `internal/desktop/`：Windows 专属实时下载速率监测（ETW）与局域网 DNS 共享服务（带非 Windows 编译桩）。
 - `mobile/`：Android 端 gomobile 封装包，只暴露 `NewEngine(baseDir)`、`SetSink(EventSink)`、`Call(method, JSON)`、`Close()`，方法名与 `app.go` 对齐，不包含 hosts 写入逻辑。构建：`gomobile bind -target=android/arm64 -androidapi 26 -javapkg=com.sayuki.nikkehosts -o android/app/libs/nikkeengine.aar ./mobile`。
-- `android/`：最小 WebView 壳（`MainActivity.kt` 本地资产服务 + VPN 授权回调、`EngineBridge.kt` JSON 桥分发、`MobileLocalApi.kt` 移动端本地方法），与 `frontend/api.js` 的 `window.NikkeNative` / `window.__nikkeMobile` 协议一一对应。本地方法（`GetMobileState`、`StartAccel`、`StopAccel`、`ApplyRules`、`GetRuleHistory`、`RollbackRules`、`GetDnsLog`、`OpenVpnSettings`）由 Kotlin 直接处理，规则/历史/日志存在 `RuleStore.kt`（`vpn-rules.json`、`rule-history/`、`apply-log.txt`）。加速层：`AccelVpnController.kt`（授权 + 启停 + 状态）→ `AccelVpnService.kt`（VpnService 建 TUN，只路由虚拟 DNS `10.111.222.2/32`，per-app 优先、否则全机并排除自身）→ `DnsProxy.kt`（TUN IPv4/UDP DNS：命中域名 A/AAAA 返回推荐 IP、缺失族与 HTTPS/SVCB 等返回 NODATA；未命中转发底层 DNS；日志写 `DnsLog.kt` 的 `sharedDnsLog`）。改桥协议时两边与 `scripts/mobile-bridge.test.mjs` 需同步更新（`node --test scripts/mobile-bridge.test.mjs`）。
+- `android/`：最小 WebView 壳（`MainActivity.kt` 本地资产服务 + VPN 授权回调、`EngineBridge.kt` JSON 桥分发、`MobileLocalApi.kt` 移动端本地方法），与 `frontend/src/shared/api/bridge.js` 的 `window.NikkeNative` / `window.__nikkeMobile` 协议一一对应。本地方法（`GetMobileState`、`StartAccel`、`StopAccel`、`ApplyRules`、`GetRuleHistory`、`RollbackRules`、`GetDnsLog`、`OpenVpnSettings`、`SetDnsMode`）由 Kotlin 直接处理，规则/历史/日志存在 `RuleStore.kt`（`vpn-rules.json`、`rule-history/`、`apply-log.txt`）。加速层：`AccelVpnController.kt`（授权 + 启停 + 状态）→ `AccelVpnService.kt`（VpnService 建 TUN，只路由虚拟 DNS `10.111.222.2/32`，per-app 优先、否则全机并排除自身）→ `DnsProxy.kt`（TUN IPv4/UDP DNS：命中域名 A/AAAA 返回推荐 IP、缺失族与 HTTPS/SVCB 等返回 NODATA；未命中转发底层 DNS；日志写 `DnsLog.kt` 的 `sharedDnsLog`）。改桥协议时两边与 `scripts/mobile-bridge.test.mjs` 需同步更新（`node --test scripts/mobile-bridge.test.mjs`）。
 - `app.go` / `main.go`：Wails 绑定方法、事件转发与 `--apply` / `--restore` 提权子进程入口。
-- `frontend/`：原生 HTML/CSS/ES Modules 界面，无构建步骤；`frontend/demo.js` 让页面脱离 Wails 也能用模拟数据预览。入口 `app.js` 负责 store 与渲染调度，`core/` 放常量、store、主题、外壳与通用组件，`views/` 每页一个 `(state) => HTML` 渲染函数，`actions/` 放异步动作、弹窗与全局事件委托；数据变更统一走 `store.update / setState`，`api.js` 保持无 DOM 依赖以兼容 `scripts/mobile-bridge.test.mjs`。
-- `scripts/`：预提交钩子（纯 Shell）与安装脚本。
+- `frontend/`：**Vue 3 + TypeScript + Vite + Tailwind CSS v4** 界面（需要 Node.js 22+，构建产物输出至 `frontend/dist/` 并内嵌进 exe / APK）；`src/shared/api/demo.js` 与 `network-demo.js` 让页面脱离 Wails 也能用模拟数据预览。`src/desktop/` 为桌面端工作台，`src/mobile/` 为 Android 移动端界面，`src/shared/` 放三端桥（`api/bridge.js` 保持纯 ESM 无 DOM 依赖以兼容 `scripts/mobile-bridge.test.mjs`）、共享 stores、selectors、设计 Token 与基础组件。
+- `scripts/`：预提交钩子（纯 Shell）、安装脚本、Android 构建脚本及桥契约/域名覆盖测试。
 
 改完请自测：
 
 ```powershell
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs scripts/network-ui.test.mjs
 go build ./...
 go test ./...
 go vet ./...
 # 真实网络冒烟（可选，约 1 分钟，会测速但不改系统 hosts）
 $env:NIKKE_LIVE = "1"; go test ./internal/engine -run TestLiveScan -v
-# 界面预览（演示模式，任选一种静态服务器）
-npx serve frontend
+# 界面预览（演示模式：/ 为桌面端，/mobile.html 为移动端）
+npm --prefix frontend run dev
 ```
 
 ### 四条硬性要求

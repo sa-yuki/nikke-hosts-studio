@@ -102,14 +102,15 @@ func (e *Engine) GetState() State {
 		}
 	}
 	// 手填 IPv6 候选（按域名在 DOMAINS 中的顺序）
+	v6Seeds := e.v6SeedsSnapshot()
 	added := map[string]bool{}
 	for _, d := range Domains {
-		for _, ip := range e.v6Seeds[d.Domain] {
+		for _, ip := range v6Seeds[d.Domain] {
 			st.V6Seeds = append(st.V6Seeds, V6SeedItem{Domain: d.Domain, IP: ip})
 			added[d.Domain+"|"+ip] = true
 		}
 	}
-	for domain, ips := range e.v6Seeds {
+	for domain, ips := range v6Seeds {
 		for _, ip := range ips {
 			if !added[domain+"|"+ip] {
 				st.V6Seeds = append(st.V6Seeds, V6SeedItem{Domain: domain, IP: ip})
@@ -173,7 +174,7 @@ func (e *Engine) AddV6Seed(domain, ipRaw string) (*SeedTestResult, error) {
 	for _, x := range BuiltinV6Seeds[domain] {
 		builtin = append(builtin, NormIP(x))
 	}
-	res.Already = containsString(e.v6Seeds[domain], ip) || containsString(builtin, ip)
+	res.Already = containsString(e.v6SeedsFor(domain), ip) || containsString(builtin, ip)
 	if !res.Already {
 		f, err := os.OpenFile(e.paths.IPv6SeedsFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {

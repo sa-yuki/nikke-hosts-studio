@@ -51,6 +51,7 @@ type engineCache struct {
 	doh      map[string][]string
 	sys      map[string][]string
 	dnsDead  map[string]bool
+	dnsFails map[string]int
 	dohDead  map[string]bool
 	egress   *bool
 	egressAt time.Time
@@ -78,8 +79,10 @@ type Engine struct {
 	cancel context.CancelFunc
 	emit   func(event string, data any)
 
-	cache   *engineCache
-	v6Seeds map[string][]string
+	cache     *engineCache
+	dnsSem    chan struct{}
+	v6SeedsMu sync.RWMutex
+	v6Seeds   map[string][]string
 
 	// 测试钩子：为空时走真实系统调用。
 	flushFn     func()
@@ -97,10 +100,11 @@ func New(paths Paths, emit func(event string, data any)) *Engine {
 	e := &Engine{
 		paths:   paths,
 		emit:    emit,
+		dnsSem:  make(chan struct{}, dnsMaxConcurrentQueries),
 		v6Seeds: map[string][]string{},
 		cache: &engineCache{
 			dnsAll: map[string][]string{}, doh: map[string][]string{}, sys: map[string][]string{},
-			dnsDead: map[string]bool{}, dohDead: map[string]bool{},
+			dnsDead: map[string]bool{}, dnsFails: map[string]int{}, dohDead: map[string]bool{},
 			quick: map[string]quickEntry{}, lat: map[string]quickEntry{}, cert: map[string]certEntry{},
 			quickFlight: map[string]*tcpFlight{}, latFlight: map[string]*tcpFlight{},
 			stab: map[string]stabEntry{}, stabFlight: map[string]*stabFlight{},

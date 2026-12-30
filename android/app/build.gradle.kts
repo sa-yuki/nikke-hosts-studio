@@ -15,9 +15,22 @@ android {
         versionName = "1.3.1"
     }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    if (!keystorePath.isNullOrBlank() && file(keystorePath).isFile) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
@@ -33,17 +46,34 @@ android {
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/frontendAssets"))
 }
 
-// 把仓库 frontend/ 原样拷进 APK assets/frontend/，保持 WebView 与浏览器预览共用同一份界面代码。
-val syncFrontendAssets by tasks.registering(Copy::class) {
-    from(rootProject.file("../frontend")) {
+// 使用 Sync 避免增量构建残留旧哈希 Vite 产物，同时排除桌面端专属的 index.html 与 main-* chunk。
+val syncFrontendAssets by tasks.registering(Sync::class) {
+    val distDir = rootProject.file("../frontend/dist")
+    doFirst {
+        if (!distDir.resolve("mobile.html").isFile) {
+            throw GradleException("Missing frontend/dist/mobile.html. Run `npm --prefix frontend run build` first.")
+        }
+    }
+    from(distDir) {
         into("frontend")
-        exclude("package.json")
+        exclude(".gitkeep", "index.html", "assets/main-*.js", "assets/main-*.css", "assets/demo-mock-*.js")
     }
     into(layout.buildDirectory.dir("generated/frontendAssets"))
 }
 
+val checkEngineAar by tasks.registering {
+    val aarFile = layout.projectDirectory.file("libs/nikkeengine.aar").asFile
+    doLast {
+        if (!aarFile.isFile) {
+            throw GradleException(
+                "Missing android/app/libs/nikkeengine.aar. Run `powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1` or `gomobile bind` first.",
+            )
+        }
+    }
+}
+
 tasks.named("preBuild") {
-    dependsOn(syncFrontendAssets)
+    dependsOn(checkEngineAar, syncFrontendAssets)
 }
 
 dependencies {

@@ -4,13 +4,15 @@ import (
 	"context"
 	"os/exec"
 
+	"github.com/sa-yuki/nikke-hosts-studio/internal/desktop"
 	"github.com/sa-yuki/nikke-hosts-studio/internal/engine"
 )
 
 // App 暴露给前端的绑定方法集合。
 type App struct {
-	ctx    context.Context
-	engine *engine.Engine
+	ctx     context.Context
+	engine  *engine.Engine
+	desktop *desktop.Controller
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -101,3 +103,22 @@ func (a *App) TestIPv6Egress() bool {
 func (a *App) OpenDataDir() {
 	_ = exec.Command("explorer", a.engine.Paths().Base).Start()
 }
+
+func (a *App) GetDesktopState() desktop.State                { return a.desktop.State() }
+func (a *App) GetProcesses() ([]desktop.Process, error)      { return desktop.ListProcesses() }
+func (a *App) StartMonitor(req desktop.MonitorRequest) error { return a.desktop.StartMonitor(req) }
+func (a *App) StopMonitor() error                            { return a.desktop.StopMonitor() }
+func (a *App) PreviewSharing() (desktop.Preview, error)    { return a.desktop.PreviewSharing() }
+func (a *App) StartSharing(req desktop.ShareRequest) error { return a.desktop.StartSharing(req) }
+func (a *App) UpdateSharing(previewID string) error        { return a.desktop.UpdateSharing(previewID) }
+func (a *App) StopSharing() error                          { return a.desktop.StopSharing() }
+func (a *App) PreviewModuleShare(req desktop.ModuleShareOptions) (desktop.ModuleSharePreview, error) {
+	return a.desktop.PreviewModuleShare(req)
+}
+func (a *App) StartModuleShare(req desktop.ModuleShareRequest) error {
+	return a.desktop.StartModuleShare(req)
+}
+func (a *App) UpdateModuleShare(req desktop.ModuleShareRequest) error {
+	return a.desktop.UpdateModuleShare(req)
+}
+func (a *App) StopModuleShare() error { return a.desktop.StopModuleShare() }

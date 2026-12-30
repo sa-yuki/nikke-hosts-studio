@@ -8,20 +8,20 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 本地 DNS 代理（读写 VpnService 的 TUN）：
  *
  *   - 读取 IPv4/UDP 发往虚拟 DNS（AccelVpnService.DNS_ADDRESS:53）的 DNS 查询；
- *   - 规则命中的域名：A / AAAA 返回推荐 IP（缺失地址族或其它类型返回 NODATA），
- *     避免 HTTPS / SVCB 记录里的 ipv4hint / ipv6hint 泄漏真实地址绕过规则；
- *   - 未命中的域名：原样转发底层网络的 DNS，响应原样回写；
+ *   - 规则命中的域名：走本地快路径直接返回预解析的 A / AAAA 推荐 IP（缺失地址族或其它类型返回 NODATA），
+ *     避免 HTTPS / SVCB 记录里的 ipv4hint / ipv6hint 泄漏真实地址绕过规则，且不被慢上游阻塞；
+ *   - 未命中的域名：交由有界转发线程池转发至底层网络 DNS，响应超 MTU 时回写 TC=1 截断包；
  *   - 每次查询写入 DnsLog，供 GetDnsLog / GetMobileState 展示。
- *
- * 目前只处理 IPv4/UDP：VPN 只路由虚拟 IPv4 DNS 的 /32，IPv6 与 TCP DNS 不会进入 TUN。
  */
 class DnsProxy(
     private val input: FileInputStream,
@@ -31,7 +31,13 @@ class DnsProxy(
     private val upstreamProvider: () -> List<String>,
     private val protectSocket: (DatagramSocket) -> Boolean,
 ) {
-    private data class Rule(val ips: List<String>, val ttl: Int)
+    private data class CompiledIp(val text: String, val bytes: ByteArray)
+
+    private data class CompiledRule(
+        val v4: List<CompiledIp>,
+        val v6: List<CompiledIp>,
+        val ttl: Int,
+    )
 
     private data class DnsRequest(
         val query: ByteArray,
@@ -44,36 +50,66 @@ class DnsProxy(
     private class Question(val name: String, val qtype: Int, val end: Int)
 
     @Volatile
-    private var rules: Map<String, Rule> = emptyMap()
+    private var rules: Map<String, CompiledRule> = emptyMap()
 
     @Volatile
     private var running = true
 
-    private val workers: ExecutorService = Executors.newFixedThreadPool(WORKERS)
+    @Volatile
+    private var readerThread: Thread? = null
+
+    private val workers: ExecutorService = ThreadPoolExecutor(
+        CORE_WORKERS,
+        MAX_WORKERS,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(MAX_QUEUE),
+    )
     private val writeLock = Any()
     private val dnsDst: ByteArray = AccelVpnService.DNS_ADDRESS.split('.').map { it.toInt().toByte() }.toByteArray()
 
     fun start() {
         reloadRules()
-        Thread({ readLoop() }, "DnsProxy").start()
+        val t = Thread({ readLoop() }, "DnsProxy")
+        readerThread = t
+        t.start()
     }
 
-    /** 重新加载 vpn-rules.json（规则热更新，不断开 TUN）。 */
+    /** 重新加载 vpn-rules.json 并预解析 IP 字节数组（规则热更新，不断开 TUN）。 */
     fun reloadRules() {
         val set = store.load()
         if (set == null) {
             rules = emptyMap()
             return
         }
-        val map = HashMap<String, Rule>(set.rules.size)
-        for (r in set.rules) map[r.domain] = Rule(r.ips, r.ttl)
+        val map = HashMap<String, CompiledRule>(set.rules.size)
+        for (r in set.rules) {
+            val v4 = ArrayList<CompiledIp>()
+            val v6 = ArrayList<CompiledIp>()
+            for (ip in r.ips) {
+                val b4 = ipv4Bytes(ip)
+                if (b4 != null) {
+                    v4.add(CompiledIp(ip, b4))
+                    continue
+                }
+                val b6 = ipv6Bytes(ip)
+                if (b6 != null) {
+                    v6.add(CompiledIp(ip, b6))
+                }
+            }
+            map[r.domain] = CompiledRule(v4, v6, r.ttl)
+        }
         rules = map
     }
 
-    /** 停止代理；TUN 的 ParcelFileDescriptor 由 AccelVpnService 负责关闭以解除阻塞读。 */
+    /** 停止代理；中断读线程并关闭流与转发线程池。 */
     fun stop() {
         running = false
+        readerThread?.interrupt()
+        readerThread = null
         workers.shutdownNow()
+        try { input.close() } catch (_: Exception) {}
+        try { output.close() } catch (_: Exception) {}
     }
 
     // ---------- TUN 读循环 ----------
@@ -89,75 +125,78 @@ class DnsProxy(
             }
             if (n <= 0) continue
             val req = parseRequest(buf, n) ?: continue
+            val q = parseQuestion(req.query)
+            val rule = if (q != null) rules[q.name] else null
+            if (q != null && rule != null) {
+                // 规则命中走无阻塞快路径，不与外部上游转发争抢线程池
+                handleRuleHit(req, q, rule)
+                continue
+            }
             try {
-                workers.execute { handleQuery(req) }
+                workers.execute { handleUpstream(req, q) }
             } catch (e: RejectedExecutionException) {
-                break
+                if (!running) break
+                sendResponse(req, buildServFail(req.query, q?.end), q?.end)
             }
         }
     }
 
     // ---------- 查询处理 ----------
 
-    private fun handleQuery(req: DnsRequest) {
-        val query = req.query
-        if (query.size < 12) return
-        val q = parseQuestion(query)
-        val currentRules = rules
-        val rule = if (q != null) currentRules[q.name] else null
-
-        val response: ByteArray
-        if (q != null && rule != null) {
-            val answers = ArrayList<ByteArray>()
-            val answeredIps = ArrayList<String>()
-            when (q.qtype) {
-                TYPE_A -> {
-                    for (ip in rule.ips) {
-                        val b = ipv4Bytes(ip) ?: continue
-                        answers.add(answerRecord(TYPE_A, rule.ttl, b))
-                        answeredIps.add(ip)
-                    }
-                }
-                TYPE_AAAA -> {
-                    for (ip in rule.ips) {
-                        val b = ipv6Bytes(ip) ?: continue
-                        answers.add(answerRecord(TYPE_AAAA, rule.ttl, b))
-                        answeredIps.add(ip)
-                    }
-                }
-                else -> {
-                    // HTTPS / SVCB / ANY 等：命中域名返回 NODATA，不把真实地址提示透给客户端
+    private fun handleRuleHit(req: DnsRequest, q: Question, rule: CompiledRule) {
+        val answers = ArrayList<ByteArray>()
+        val answeredIps = ArrayList<String>()
+        when (q.qtype) {
+            TYPE_A -> {
+                for (ip in rule.v4) {
+                    answers.add(answerRecord(TYPE_A, rule.ttl, ip.bytes))
+                    answeredIps.add(ip.text)
                 }
             }
-            response = buildResponse(query, q.end, RCODE_NOERROR, answers)
-            dnsLog.add(
-                domain = q.name,
-                qtype = qtypeName(q.qtype),
-                hit = true,
-                ips = answeredIps,
-                source = "rule",
-                note = if (answeredIps.isEmpty() && (q.qtype == TYPE_A || q.qtype == TYPE_AAAA)) "NODATA" else "",
-            )
-        } else {
-            val upstream = forward(query)
-            if (upstream != null) {
-                response = upstream
-                if (q != null) {
-                    dnsLog.add(q.name, qtypeName(q.qtype), hit = false, ips = emptyList(), source = "upstream")
+            TYPE_AAAA -> {
+                for (ip in rule.v6) {
+                    answers.add(answerRecord(TYPE_AAAA, rule.ttl, ip.bytes))
+                    answeredIps.add(ip.text)
                 }
-            } else {
-                response = buildServFail(query)
-                dnsLog.add(
-                    domain = q?.name ?: "?",
-                    qtype = qtypeName(q?.qtype ?: 0),
-                    hit = false,
-                    ips = emptyList(),
-                    source = "upstream",
-                    note = "上游无响应",
-                )
+            }
+            else -> {
+                // HTTPS / SVCB / ANY 等：命中域名返回 NODATA，不把真实地址提示透给客户端
             }
         }
-        sendResponse(req, response)
+        val response = buildResponse(req.query, q.end, RCODE_NOERROR, answers)
+        dnsLog.add(
+            domain = q.name,
+            qtype = qtypeName(q.qtype),
+            hit = true,
+            ips = answeredIps,
+            source = "rule",
+            note = if (answeredIps.isEmpty() && (q.qtype == TYPE_A || q.qtype == TYPE_AAAA)) "NODATA" else "",
+        )
+        sendResponse(req, response, q.end)
+    }
+
+    private fun handleUpstream(req: DnsRequest, q: Question?) {
+        val query = req.query
+        if (query.size < 12) return
+        val upstream = forward(query)
+        val response: ByteArray
+        if (upstream != null) {
+            response = upstream
+            if (q != null) {
+                dnsLog.add(q.name, qtypeName(q.qtype), hit = false, ips = emptyList(), source = "upstream")
+            }
+        } else {
+            response = buildServFail(query, q?.end)
+            dnsLog.add(
+                domain = q?.name ?: "?",
+                qtype = qtypeName(q?.qtype ?: 0),
+                hit = false,
+                ips = emptyList(),
+                source = "upstream",
+                note = "上游无响应",
+            )
+        }
+        sendResponse(req, response, q?.end)
     }
 
     private fun forward(query: ByteArray): ByteArray? {
@@ -167,12 +206,18 @@ class DnsProxy(
         } catch (e: Exception) {
             emptyList()
         }
+        var attempts = 0
         for (server in servers) {
+            if (!running || attempts >= MAX_UPSTREAM_ATTEMPTS) break
+            attempts++
             var socket: DatagramSocket? = null
             try {
                 val s = DatagramSocket()
                 socket = s
-                protectSocket(s)
+                if (!protectSocket(s)) {
+                    Log.w(TAG, "VpnService.protect 失败，跳过上游 $server")
+                    continue
+                }
                 s.soTimeout = UPSTREAM_TIMEOUT_MS
                 val addr = InetAddress.getByName(server)
                 s.send(DatagramPacket(query, query.size, addr, DNS_PORT))
@@ -195,12 +240,17 @@ class DnsProxy(
         return null
     }
 
-    private fun sendResponse(req: DnsRequest, dnsPayload: ByteArray) {
+    private fun sendResponse(req: DnsRequest, dnsPayload: ByteArray, questionEnd: Int?) {
         if (dnsPayload.isEmpty()) return
-        val packet = buildResponsePacket(req, dnsPayload)
+        var packet = buildResponsePacket(req, dnsPayload)
         if (packet.size > MTU_LIMIT) {
-            Log.w(TAG, "响应报文过大被丢弃: ${packet.size} bytes")
-            return
+            val truncated = buildTruncatedResponse(req.query, questionEnd)
+            if (truncated.isEmpty()) return
+            packet = buildResponsePacket(req, truncated)
+            if (packet.size > MTU_LIMIT) {
+                Log.w(TAG, "截断响应仍超过 MTU 被丢弃: ${packet.size} bytes")
+                return
+            }
         }
         synchronized(writeLock) {
             try {
@@ -360,14 +410,32 @@ class DnsProxy(
         return out
     }
 
-    private fun buildServFail(query: ByteArray): ByteArray {
+    private fun buildServFail(query: ByteArray, questionEnd: Int? = null): ByteArray {
         if (query.size < 12) return ByteArray(0)
-        val out = query.copyOf()
+        val hasQuestion = questionEnd != null && questionEnd in 12..query.size
+        val out = query.copyOfRange(0, if (hasQuestion) questionEnd!! else 12)
         var flags = 0x8000 // QR
         flags = flags or (u16(query, 2) and 0x0100) // RD
         flags = flags or 0x0080 // RA
         flags = flags or RCODE_SERVFAIL
         writeU16(out, 2, flags)
+        writeU16(out, 4, if (hasQuestion) 1 else 0)
+        writeU16(out, 6, 0)
+        writeU16(out, 8, 0)
+        writeU16(out, 10, 0)
+        return out
+    }
+
+    private fun buildTruncatedResponse(query: ByteArray, questionEnd: Int?): ByteArray {
+        if (query.size < 12) return ByteArray(0)
+        val hasQuestion = questionEnd != null && questionEnd in 12..query.size
+        val out = query.copyOfRange(0, if (hasQuestion) questionEnd!! else 12)
+        var flags = 0x8000 or 0x0200 // QR | TC
+        flags = flags or (u16(query, 2) and 0x0100) // RD
+        flags = flags or 0x0080 // RA
+        flags = flags or RCODE_NOERROR
+        writeU16(out, 2, flags)
+        writeU16(out, 4, if (hasQuestion) 1 else 0)
         writeU16(out, 6, 0)
         writeU16(out, 8, 0)
         writeU16(out, 10, 0)
@@ -444,10 +512,13 @@ class DnsProxy(
 
     companion object {
         private const val TAG = "DnsProxy"
-        private const val WORKERS = 4
+        private const val CORE_WORKERS = 4
+        private const val MAX_WORKERS = 16
+        private const val MAX_QUEUE = 128
+        private const val MAX_UPSTREAM_ATTEMPTS = 3
         private const val MAX_PACKET = 4096
         private const val MAX_UPSTREAM_RESPONSE = 4096
-        private const val UPSTREAM_TIMEOUT_MS = 2500
+        private const val UPSTREAM_TIMEOUT_MS = 1200
         private const val MTU_LIMIT = 1500
         private const val DNS_PORT = 53
         private const val TYPE_A = 1

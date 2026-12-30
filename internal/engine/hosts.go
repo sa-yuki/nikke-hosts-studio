@@ -398,12 +398,28 @@ func (e *Engine) LoadV6Seeds(includeBuiltin bool) map[string][]string {
 	return seeds
 }
 
-// reloadV6Seeds 读取手填种子到引擎缓存（不含内置）。
+// reloadV6Seeds 读取手填种子到引擎缓存（不含内置），整体替换避免删除后残留旧键。
 func (e *Engine) reloadV6Seeds() {
-	if e.v6Seeds == nil {
-		e.v6Seeds = map[string][]string{}
+	loaded := e.LoadV6Seeds(false)
+	e.v6SeedsMu.Lock()
+	e.v6Seeds = loaded
+	e.v6SeedsMu.Unlock()
+}
+
+// v6SeedsSnapshot 返回当前手填 IPv6 种子的只读深拷贝，供并发读安全访问。
+func (e *Engine) v6SeedsSnapshot() map[string][]string {
+	e.v6SeedsMu.RLock()
+	defer e.v6SeedsMu.RUnlock()
+	out := make(map[string][]string, len(e.v6Seeds))
+	for k, v := range e.v6Seeds {
+		out[k] = append([]string{}, v...)
 	}
-	for k, v := range e.LoadV6Seeds(false) {
-		e.v6Seeds[k] = v
-	}
+	return out
+}
+
+// v6SeedsFor 返回单个域名当前手填 IPv6 种子的副本。
+func (e *Engine) v6SeedsFor(domain string) []string {
+	e.v6SeedsMu.RLock()
+	defer e.v6SeedsMu.RUnlock()
+	return append([]string{}, e.v6Seeds[domain]...)
 }

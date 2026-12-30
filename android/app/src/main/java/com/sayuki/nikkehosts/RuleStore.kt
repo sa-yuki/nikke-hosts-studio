@@ -3,8 +3,14 @@ package com.sayuki.nikkehosts
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.net.InetAddress
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -14,7 +20,7 @@ import java.util.Locale
  *   rule-history/<id>.json   每次写入时的规则快照，保留最近 10 份
  *   apply-log.txt            启用 / 更新 / 回滚 / 停止记录
  *
- * 与 frontend/api.js 约定的规则 JSON：
+ * 与 frontend/src/shared/api/bridge.js 约定的规则 JSON：
  *   {"version":1,"generatedAt":"2026-12-16 10:20:00","mode":"auto",
  *    "rules":[{"domain":"nikke-jp.com","ips":["43.132.85.192"],"ttl":60}]}
  */
@@ -38,14 +44,15 @@ class RuleStore(private val filesDir: File) {
     private val applyLogFile: File get() = File(filesDir, APPLY_LOG)
 
     /** 读取当前规则；文件不存在或损坏返回 null。 */
-    @Synchronized
     fun load(): RuleSet? {
-        if (!rulesFile.isFile) return null
-        return try {
-            val set = parseRuleSet(JSONObject(rulesFile.readText(Charsets.UTF_8)))
-            if (set.rules.isEmpty()) null else set
-        } catch (e: Exception) {
-            null
+        synchronized(STORE_LOCK) {
+            if (!rulesFile.isFile) return null
+            return try {
+                val set = parseRuleSet(JSONObject(rulesFile.readText(Charsets.UTF_8)))
+                if (set.rules.isEmpty()) null else set
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 
@@ -84,96 +91,126 @@ class RuleStore(private val filesDir: File) {
     }
 
     /** 写入 vpn-rules.json 并生成一份历史快照；mode 为空时沿用当前（或 auto）。 */
-    @Synchronized
     fun save(rules: List<Rule>, mode: String?): Saved {
-        if (rules.isEmpty()) throw IllegalArgumentException("没有可用的规则条目")
-        val effectiveMode = normalizeMode(mode ?: load()?.mode ?: "auto")
-        val set = RuleSet(generatedAt = now(), mode = effectiveMode, rules = rules)
-        writeRules(set)
-        val snapshotId = writeSnapshot(set)
-        return Saved(set, snapshotId)
+        synchronized(STORE_LOCK) {
+            if (rules.isEmpty()) throw IllegalArgumentException("没有可用的规则条目")
+            val effectiveMode = normalizeMode(mode ?: load()?.mode ?: "auto")
+            val set = RuleSet(generatedAt = now(), mode = effectiveMode, rules = rules)
+            writeRules(set)
+            val snapshotId = writeSnapshot(set)
+            return Saved(set, snapshotId)
+        }
     }
 
     /** 列出历史快照（新的在前）。 */
-    @Synchronized
     fun history(): List<JSONObject> {
-        val files = snapshotFiles() ?: return emptyList()
-        val out = ArrayList<JSONObject>(files.size)
-        for (f in files) {
-            val item = JSONObject()
-            item.put("id", f.name.removeSuffix(".json"))
-            item.put("savedAt", formatTime(f.lastModified()))
-            item.put("size", f.length())
-            try {
-                val set = parseRuleSet(JSONObject(f.readText(Charsets.UTF_8)))
-                item.put("generatedAt", set.generatedAt)
-                item.put("mode", set.mode)
-                item.put("ruleCount", set.rules.size)
-                item.put("ipCount", set.rules.sumOf { it.ips.size })
-            } catch (e: Exception) {
-                item.put("generatedAt", "")
-                item.put("mode", "")
-                item.put("ruleCount", 0)
-                item.put("ipCount", 0)
+        synchronized(STORE_LOCK) {
+            val files = snapshotFiles() ?: return emptyList()
+            val out = ArrayList<JSONObject>(files.size)
+            for (f in files) {
+                val item = JSONObject()
+                item.put("id", f.name.removeSuffix(".json"))
+                item.put("savedAt", formatTime(f.lastModified()))
+                item.put("size", f.length())
+                try {
+                    val set = parseRuleSet(JSONObject(f.readText(Charsets.UTF_8)))
+                    item.put("generatedAt", set.generatedAt)
+                    item.put("mode", set.mode)
+                    item.put("ruleCount", set.rules.size)
+                    item.put("ipCount", set.rules.sumOf { it.ips.size })
+                } catch (e: Exception) {
+                    item.put("generatedAt", "")
+                    item.put("mode", "")
+                    item.put("ruleCount", 0)
+                    item.put("ipCount", 0)
+                }
+                out.add(item)
             }
-            out.add(item)
+            return out
         }
-        return out
     }
 
     /** 把指定快照恢复为当前规则（不新增快照）。 */
-    @Synchronized
     fun rollback(id: String): RuleSet {
-        if (!SNAPSHOT_ID_RE.matches(id)) throw IllegalArgumentException("快照 ID 无效")
-        val file = File(historyDir, "$id.json")
-        if (!file.isFile) throw IllegalArgumentException("规则快照不存在，请刷新")
-        val set = try {
-            parseRuleSet(JSONObject(file.readText(Charsets.UTF_8)))
-        } catch (e: Exception) {
-            throw IllegalArgumentException("快照内容损坏，无法回滚")
+        synchronized(STORE_LOCK) {
+            if (!SNAPSHOT_ID_RE.matches(id)) throw IllegalArgumentException("快照 ID 无效")
+            val file = File(historyDir, "$id.json")
+            if (!file.isFile) throw IllegalArgumentException("规则快照不存在，请刷新")
+            val set = try {
+                parseRuleSet(JSONObject(file.readText(Charsets.UTF_8)))
+            } catch (e: Exception) {
+                throw IllegalArgumentException("快照内容损坏，无法回滚")
+            }
+            if (set.rules.isEmpty()) throw IllegalArgumentException("快照内容为空，无法回滚")
+            writeRules(set)
+            return set
         }
-        if (set.rules.isEmpty()) throw IllegalArgumentException("快照内容为空，无法回滚")
-        writeRules(set)
-        return set
     }
 
-    /** 追加一段带时间头的操作日志到 apply-log.txt。 */
-    @Synchronized
+    /** 追加一段带时间头的操作日志到 apply-log.txt（超过上限自动裁剪）。 */
     fun appendLog(lines: List<String>) {
-        if (lines.isEmpty()) return
-        if (!filesDir.exists()) filesDir.mkdirs()
-        val text = buildString {
-            append("\n=== ").append(now()).append(" ===\n")
-            for (line in lines) append(line).append('\n')
+        synchronized(STORE_LOCK) {
+            if (lines.isEmpty()) return
+            if (!filesDir.exists()) filesDir.mkdirs()
+            val text = buildString {
+                append("\n=== ").append(now()).append(" ===\n")
+                for (line in lines) append(line).append('\n')
+            }
+            applyLogFile.appendText(text, Charsets.UTF_8)
+            trimApplyLogIfNeeded()
         }
-        applyLogFile.appendText(text, Charsets.UTF_8)
     }
 
     /** 返回 apply-log.txt 最后 n 行非空内容。 */
-    @Synchronized
     fun tailLog(n: Int): List<String> {
-        if (n <= 0 || !applyLogFile.isFile) return emptyList()
-        val raw = try {
-            applyLogFile.readText(Charsets.UTF_8).replace("\r\n", "\n").trim()
-        } catch (e: Exception) {
-            return emptyList()
+        synchronized(STORE_LOCK) {
+            if (n <= 0 || !applyLogFile.isFile) return emptyList()
+            val raw = try {
+                applyLogFile.readText(Charsets.UTF_8).replace("\r\n", "\n").trim()
+            } catch (e: Exception) {
+                return emptyList()
+            }
+            if (raw.isEmpty()) return emptyList()
+            val lines = raw.split("\n").filter { it.isNotEmpty() }
+            return if (lines.size > n) lines.subList(lines.size - n, lines.size).toList() else lines
         }
-        if (raw.isEmpty()) return emptyList()
-        val lines = raw.split("\n").filter { it.isNotEmpty() }
-        return if (lines.size > n) lines.subList(lines.size - n, lines.size).toList() else lines
     }
 
     // ---------- 内部实现 ----------
 
     private fun writeRules(set: RuleSet) {
         if (!filesDir.exists()) filesDir.mkdirs()
-        val tmp = File(filesDir, "$RULES_FILE.part")
-        tmp.writeText(ruleSetToJson(set).toString(2) + "\n", Charsets.UTF_8)
-        if (rulesFile.exists()) rulesFile.delete()
-        if (!tmp.renameTo(rulesFile)) {
-            // 个别文件系统 rename 失败时退化为直接写入
-            rulesFile.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
-            tmp.delete()
+        atomicWriteText(rulesFile, ruleSetToJson(set).toString(2) + "\n")
+    }
+
+    private fun atomicWriteText(target: File, content: String) {
+        val tmp = File(target.parentFile ?: filesDir, "${target.name}.part")
+        tmp.writeText(content, Charsets.UTF_8)
+        try {
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun trimApplyLogIfNeeded() {
+        if (!applyLogFile.isFile || applyLogFile.length() < MAX_LOG_BYTES) return
+        val lines = try {
+            applyLogFile.readText(Charsets.UTF_8).replace("\r\n", "\n").split("\n")
+        } catch (e: Exception) {
+            return
+        }
+        if (lines.size <= MAX_LOG_LINES) return
+        val kept = lines.subList(lines.size - KEEP_LOG_LINES, lines.size).joinToString("\n").trimStart('\n') + "\n"
+        try {
+            atomicWriteText(applyLogFile, kept)
+        } catch (e: Exception) {
+            // 裁剪失败不影响主流程
         }
     }
 
@@ -199,7 +236,7 @@ class RuleStore(private val filesDir: File) {
     }
 
     private fun nextSnapshotId(): String {
-        val base = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(Date())
+        val base = LocalDateTime.now().format(SNAPSHOT_TIME_FMT)
         var id = base
         var n = 1
         while (File(historyDir, "$id.json").exists()) {
@@ -292,7 +329,21 @@ class RuleStore(private val filesDir: File) {
     private fun isValidIp(ip: String): Boolean {
         if (ip.isEmpty() || ip.length > 45) return false
         if (!IP_CHARS_RE.matches(ip)) return false
-        return ip.contains(':') || ip.contains('.')
+        if (ip.contains(':')) {
+            return try {
+                InetAddress.getByName(ip).address.size == 16
+            } catch (e: Exception) {
+                false
+            }
+        }
+        val parts = ip.split('.')
+        if (parts.size != 4) return false
+        for (p in parts) {
+            if (p.isEmpty() || p.length > 3) return false
+            val v = p.toIntOrNull() ?: return false
+            if (v !in 0..255) return false
+        }
+        return true
     }
 
     private fun normalizeMode(raw: String): String {
@@ -303,9 +354,10 @@ class RuleStore(private val filesDir: File) {
     private fun now(): String = formatTime(System.currentTimeMillis())
 
     private fun formatTime(millis: Long): String =
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(millis))
+        Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DISPLAY_TIME_FMT)
 
     companion object {
+        private val STORE_LOCK = Any()
         private const val RULES_FILE = "vpn-rules.json"
         private const val HISTORY_DIR = "rule-history"
         private const val APPLY_LOG = "apply-log.txt"
@@ -313,6 +365,12 @@ class RuleStore(private val filesDir: File) {
         private const val DEFAULT_TTL = 60
         private const val MAX_TTL = 3600
         private const val MAX_HISTORY = 10
+        private const val MAX_LOG_BYTES = 64 * 1024L
+        private const val MAX_LOG_LINES = 400
+        private const val KEEP_LOG_LINES = 300
+
+        private val DISPLAY_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+        private val SNAPSHOT_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT)
 
         private val MODES = setOf("auto", "ipv4", "ipv6", "both")
         private val SNAPSHOT_ID_RE = Regex("^[0-9A-Za-z_-]{1,40}$")

@@ -1,0 +1,254 @@
+/* ============================================================
+   NIKKE Hosts Studio · Shared Design System Tokens (Vue 3)
+   Single source of truth imported before desktop.css / mobile.css.
+   ============================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* Neutral Surfaces & Ink */
+  --ui-canvas: #f6f7f9;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #f1f3f6;
+  --ui-surface-hover: #e8ecf2;
+  --ui-glass: rgba(246, 247, 249, 0.88);
+
+  --ui-ink: #14171f;
+  --ui-ink-2: #3d4452;
+  --ui-muted: #646d7e;
+  --ui-faint: #8b95a7;
+
+  --ui-border: #e6e9ef;
+  --ui-border-strong: #d2d7e1;
+  --ui-border-control: #bfc6d4;
+
+  /* Primary Solid & Brand Accents */
+  --ui-solid: #181c24;
+  --ui-solid-hover: #272d3a;
+  --ui-on-solid: #ffffff;
+  --ui-on-solid-soft: rgba(255, 255, 255, 0.16);
+  --ui-on-solid-muted: rgba(255, 255, 255, 0.68);
+
+  --ui-sky: #2563eb;
+  --ui-sky-ink: #1d4ed8;
+  --ui-sky-bg: #eef4ff;
+  --ui-sky-border: #bfd7ff;
+
+  --ui-violet: #7c3aed;
+  --ui-violet-ink: #6d28d9;
+  --ui-violet-bg: #f3f0ff;
+  --ui-violet-border: #d9ceff;
+
+  /* Shared Semantic Colors (Desktop + Mobile) */
+  --ui-ok: #10b981;
+  --ui-ok-ink: #047857;
+  --ui-ok-bg: #ecfdf5;
+  --ui-ok-border: #a7f3d0;
+
+  --ui-warn: #f59e0b;
+  --ui-warn-ink: #b45309;
+  --ui-warn-bg: #fffbeb;
+  --ui-warn-border: #fde68a;
+
+  --ui-bad: #dc2626;
+  --ui-bad-hover: #b91c1c;
+  --ui-bad-ink: #b91c1c;
+  --ui-bad-bg: #fef2f2;
+  --ui-bad-border: #fecaca;
+  --ui-on-bad: #ffffff;
+
+  /* Restrained Brand Hero Gradient (Hero / Active Anchor Only) */
+  --ui-hero-grad: linear-gradient(135deg, #2563eb 0%, #4f46e5 52%, #7c3aed 100%);
+  --ui-hero-ok-grad: linear-gradient(135deg, #059669 0%, #10b981 55%, #0d9488 100%);
+  --ui-hero-ink: #ffffff;
+  --ui-hero-muted: rgba(255, 255, 255, 0.86);
+
+  /* Elevation & Interactive Chrome */
+  --ui-shadow-card: 0 1px 2px rgba(20, 23, 31, 0.04), 0 6px 20px -16px rgba(20, 23, 31, 0.16);
+  --ui-shadow-hover: 0 10px 28px -12px rgba(20, 23, 31, 0.14);
+  --ui-shadow-anchor: 0 14px 36px -14px rgba(37, 99, 235, 0.38);
+  --ui-shadow-pop: 0 24px 64px -12px rgba(20, 23, 31, 0.24);
+  --ui-shadow-btn: 0 1px 2px rgba(20, 23, 31, 0.08);
+  --ui-nav-active-shadow: 0 4px 12px -4px rgba(20, 23, 31, 0.18);
+
+  --ui-mask-bg: rgba(20, 23, 31, 0.42);
+  --ui-focus-ring: rgba(37, 99, 235, 0.22);
+  --ui-spinner-track: rgba(20, 23, 31, 0.14);
+
+  /* Visible, Accessible Scrollbar Tokens */
+  --ui-scroll-track: rgba(20, 23, 31, 0.04);
+  --ui-scroll-thumb: rgba(20, 23, 31, 0.26);
+  --ui-scroll-thumb-hover: rgba(20, 23, 31, 0.44);
+
+  /* Shared Dark Console Surface */
+  --ui-console-bg: #111827;
+  --ui-console-head: #0e1422;
+  --ui-console-text: #d5dfed;
+  --ui-console-muted: #94a3b8;
+  --ui-console-border: rgba(148, 163, 184, 0.18);
+  --ui-console-scroll-track: rgba(148, 163, 184, 0.08);
+  --ui-console-scroll-thumb: #55657d;
+  --ui-console-scroll-thumb-hover: #7487a3;
+
+  /* Typography (Local UI + Genuine Monospace First) */
+  --ui-font-sans: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --ui-font-mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'Roboto Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', ui-monospace, 'Microsoft YaHei UI', 'PingFang SC', monospace;
+  --ui-font-body: 14px;
+  --ui-font-copy: 13px;
+  --ui-font-caption: 12px;
+  --ui-line-body: 1.65;
+  --ui-line-copy: 1.6;
+
+  /* Shared Radius Scale */
+  --ui-radius-card: 16px;
+  --ui-radius-md: 12px;
+  --ui-radius-sm: 10px;
+  --ui-radius-btn: 10px;
+  --ui-radius-input: 10px;
+  --ui-radius-pill: 999px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ui-canvas: #0d0f14;
+  --ui-surface: #161922;
+  --ui-surface-subtle: #1e222e;
+  --ui-surface-hover: #262c3b;
+  --ui-glass: rgba(13, 15, 20, 0.86);
+
+  --ui-ink: #f4f6fa;
+  --ui-ink-2: #cfd5e2;
+  --ui-muted: #949eb3;
+  --ui-faint: #6b758a;
+
+  --ui-border: #252a37;
+  --ui-border-strong: #373f52;
+  --ui-border-control: #4a546c;
+
+  --ui-solid: #f4f6fa;
+  --ui-solid-hover: #e2e6ef;
+  --ui-on-solid: #14171f;
+  --ui-on-solid-soft: rgba(20, 23, 31, 0.12);
+  --ui-on-solid-muted: rgba(20, 23, 31, 0.65);
+
+  --ui-sky: #60a5fa;
+  --ui-sky-ink: #93c5fd;
+  --ui-sky-bg: rgba(59, 130, 246, 0.16);
+  --ui-sky-border: rgba(96, 165, 250, 0.36);
+
+  --ui-violet: #a78bfa;
+  --ui-violet-ink: #c4b5fd;
+  --ui-violet-bg: rgba(139, 92, 246, 0.18);
+  --ui-violet-border: rgba(167, 139, 250, 0.36);
+
+  --ui-ok: #34d399;
+  --ui-ok-ink: #6ee7b7;
+  --ui-ok-bg: rgba(16, 185, 129, 0.16);
+  --ui-ok-border: rgba(52, 211, 153, 0.34);
+
+  --ui-warn: #fbbf24;
+  --ui-warn-ink: #fcd34d;
+  --ui-warn-bg: rgba(245, 158, 11, 0.16);
+  --ui-warn-border: rgba(251, 191, 36, 0.34);
+
+  --ui-bad: #ef4444;
+  --ui-bad-hover: #dc2626;
+  --ui-bad-ink: #fca5a5;
+  --ui-bad-bg: rgba(239, 68, 68, 0.16);
+  --ui-bad-border: rgba(248, 113, 113, 0.36);
+  --ui-on-bad: #ffffff;
+
+  --ui-hero-grad: linear-gradient(135deg, #1d4ed8 0%, #4338ca 52%, #6d28d9 100%);
+  --ui-hero-ok-grad: linear-gradient(135deg, #047857 0%, #059669 55%, #0f766e 100%);
+
+  --ui-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), 0 10px 26px -20px rgba(0, 0, 0, 0.72);
+  --ui-shadow-hover: 0 12px 32px -10px rgba(0, 0, 0, 0.58);
+  --ui-shadow-anchor: 0 14px 36px -14px rgba(37, 99, 235, 0.44);
+  --ui-shadow-pop: 0 28px 64px -12px rgba(0, 0, 0, 0.72);
+  --ui-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-nav-active-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.48);
+
+  --ui-mask-bg: rgba(0, 0, 0, 0.64);
+  --ui-focus-ring: rgba(96, 165, 250, 0.28);
+  --ui-spinner-track: rgba(244, 246, 250, 0.18);
+
+  --ui-scroll-track: rgba(255, 255, 255, 0.05);
+  --ui-scroll-thumb: rgba(226, 232, 240, 0.28);
+  --ui-scroll-thumb-hover: rgba(226, 232, 240, 0.46);
+
+  --ui-console-bg: #0c121e;
+  --ui-console-head: #090e18;
+}
+
+/* Dynamic Scroll-Overflow Edge Fades (sticky containers excluded) */
+:is(
+  .scroll-pane,
+  .domain-groups,
+  .raw-box,
+  .action-log,
+  .bp-pane,
+  .bp-diff-list,
+  .confirm-box,
+  .process-picker,
+  .share-preview,
+  details.builtin .builtin-body,
+  .m-sheet-body,
+  .m-preview-box,
+  .m-raw,
+  .m-log-body
+)[data-scroll-top="1"]:not([data-scroll-bottom="1"]) {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+}
+
+:is(
+  .scroll-pane,
+  .domain-groups,
+  .raw-box,
+  .action-log,
+  .bp-pane,
+  .bp-diff-list,
+  .confirm-box,
+  .process-picker,
+  .share-preview,
+  details.builtin .builtin-body,
+  .m-sheet-body,
+  .m-preview-box,
+  .m-raw,
+  .m-log-body
+)[data-scroll-bottom="1"]:not([data-scroll-top="1"]) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+
+:is(
+  .scroll-pane,
+  .domain-groups,
+  .raw-box,
+  .action-log,
+  .bp-pane,
+  .bp-diff-list,
+  .confirm-box,
+  .process-picker,
+  .share-preview,
+  details.builtin .builtin-body,
+  .m-sheet-body,
+  .m-preview-box,
+  .m-raw,
+  .m-log-body
+)[data-scroll-top="1"][data-scroll-bottom="1"] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
+.table-wrap[data-scroll-bottom="1"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+.table-wrap[data-scroll-top="1"] th {
+  box-shadow: 0 4px 10px -6px rgba(15, 23, 42, 0.22);
+}
+html[data-theme="dark"] .table-wrap[data-scroll-top="1"] th {
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.65);
+}

@@ -206,15 +206,17 @@ func (l *versionLookup) epinelConfigs(mirrorsFirst bool) []map[string]any {
 			continue
 		}
 		var m map[string]any
-		if json.Unmarshal(raw, &m) == nil && m != nil {
+		if json.Unmarshal(raw, &m) == nil && isValidEpinelConfig(m) {
 			out = append(out, m)
 		}
 	}
 	if len(out) > 0 || len(pending) == 0 {
 		return out
 	}
-	// 各镜像内容相同：全部并行拉取，拿到第一份有效配置立即返回，
+	// 各镜像内容相同：全部并行拉取，拿到第一份有效配置立即返回并取消其余镜像，
 	// 不再被失效镜像的逐个超时串行拖住（最坏原先要 8×timeout）。
+	raceCtx, raceCancel := context.WithCancel(ctx)
+	defer raceCancel()
 	type cfgRes struct {
 		raw []byte
 		ok  bool
@@ -222,14 +224,16 @@ func (l *versionLookup) epinelConfigs(mirrorsFirst bool) []map[string]any {
 	results := make(chan cfgRes, len(pending))
 	for _, url := range pending {
 		go func(url string) {
-			body, err := httpGetBytesContext(ctx, url, map[string]string{"User-Agent": "nikke-hosts-studio"}, l.timeout, 256*1024)
+			body, err := httpGetBytesContext(raceCtx, url, map[string]string{"User-Agent": "nikke-hosts-studio"}, l.timeout, 256*1024)
 			var raw []byte
 			if err == nil {
 				raw = body
 			}
-			l.mu.Lock()
-			l.configs[url] = raw
-			l.mu.Unlock()
+			if raceCtx.Err() == nil {
+				l.mu.Lock()
+				l.configs[url] = raw
+				l.mu.Unlock()
+			}
 			results <- cfgRes{raw: raw, ok: err == nil}
 		}(url)
 	}
@@ -240,7 +244,7 @@ func (l *versionLookup) epinelConfigs(mirrorsFirst bool) []map[string]any {
 				continue
 			}
 			var m map[string]any
-			if json.Unmarshal(r.raw, &m) == nil && m != nil {
+			if json.Unmarshal(r.raw, &m) == nil && isValidEpinelConfig(m) {
 				return []map[string]any{m}
 			}
 		case <-ctx.Done():
@@ -248,6 +252,19 @@ func (l *versionLookup) epinelConfigs(mirrorsFirst bool) []map[string]any {
 		}
 	}
 	return nil
+}
+
+func isValidEpinelConfig(m map[string]any) bool {
+	if m == nil {
+		return false
+	}
+	if base, ok := m["ResourceBaseURL"].(string); ok && strings.TrimSpace(base) != "" {
+		return true
+	}
+	if static, ok := m["StaticDataMpk"].(map[string]any); ok && len(static) > 0 {
+		return true
+	}
+	return false
 }
 
 // patchRoot 是候选的补丁目录及其来源。
@@ -336,6 +353,9 @@ func httpGetBytesWithClientContext(ctx context.Context, client *http.Client, url
 	defer resp.Body.Close()
 	if resp.Request == nil || resp.Request.URL.String() != url {
 		return nil, errors.New("unexpected redirect")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {

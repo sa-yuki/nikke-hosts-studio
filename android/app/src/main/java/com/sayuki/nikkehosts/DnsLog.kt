@@ -1,8 +1,8 @@
 package com.sayuki.nikkehosts
 
-import java.text.SimpleDateFormat
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -32,7 +32,7 @@ class DnsLog(private val capacity: Int = 50) {
         source: String = "",
         note: String = "",
     ) {
-        val at = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        val at = LocalTime.now().format(TIME_FMT)
         items.addLast(Entry(at, domain, qtype, hit, ips, source, note))
         while (items.size > capacity) items.removeFirst()
     }
@@ -48,6 +48,10 @@ class DnsLog(private val capacity: Int = 50) {
     @Synchronized
     fun clear() {
         items.clear()
+    }
+
+    companion object {
+        private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
     }
 }
 

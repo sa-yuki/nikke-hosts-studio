@@ -1,0 +1,175 @@
+/* Desktop shell & workspace layout styles (1280x840, min 1060x760 -> 1060x724 web content) */
+
+html, body, #app {
+  height: 100%;
+  overflow: hidden;
+}
+
+.d-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--ui-canvas);
+}
+
+.d-titlebar {
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  user-select: none;
+}
+
+.d-tb-drag {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  --wails-draggable: drag;
+  -webkit-app-region: drag;
+}
+
+.d-tb-actions {
+  display: flex;
+  height: 100%;
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.d-tb-btn {
+  width: 44px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.d-tb-btn:hover { background: var(--ui-surface-hover); color: var(--ui-ink); }
+.d-tb-btn.close:hover { background: #e81123; color: #ffffff; }
+
+.d-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.d-sidebar {
+  width: 228px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-surface);
+  border-right: 1px solid var(--ui-border);
+  padding: 14px 12px 12px;
+  overflow-y: auto;
+}
+
+.d-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.d-topbar {
+  height: 58px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 22px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.d-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.d-view.is-flow {
+  overflow-y: auto;
+}
+
+.d-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+}
+
+.d-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-copy);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.d-tab:hover { color: var(--ui-ink); }
+.d-tab.active {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  box-shadow: 0 1px 3px rgba(20, 23, 31, 0.08);
+}
+
+.d-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ui-font-copy);
+}
+.d-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 9px 12px;
+  font-size: var(--ui-font-caption);
+  font-weight: 600;
+  color: var(--ui-muted);
+  background: var(--ui-surface-subtle);
+  border-bottom: 1px solid var(--ui-border);
+  white-space: nowrap;
+}
+.d-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ui-border);
+  vertical-align: middle;
+}
+.d-table tbody tr:last-child td { border-bottom: 0; }
+.d-table tbody tr:hover td { background: var(--ui-surface-subtle); }
+
+/* Keep compact density comfortable at 1060x760 */
+@media (max-width: 1140px) {
+  .d-sidebar { width: 210px; }
+  .d-topbar { padding: 0 16px; }
+  .d-view { padding: 14px 16px; }
+}

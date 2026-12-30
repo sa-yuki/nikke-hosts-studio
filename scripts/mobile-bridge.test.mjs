@@ -35,7 +35,7 @@ globalThis.window = {
   },
 };
 
-const { api, onEvent, isDemo, isMobile } = await import('../frontend/api.js');
+const { api, onEvent, isDemo, isMobile } = await import('../frontend/src/shared/api/bridge.js');
 
 test('识别为移动端桥而非演示模式', () => {
   assert.equal(isMobile, true);
