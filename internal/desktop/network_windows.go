@@ -70,10 +70,13 @@ func powershell(ctx context.Context, script string) ([]byte, error) {
 	return out, nil
 }
 func ListAdapters() ([]Adapter, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	// Query physical adapters only: VPNs are not a sharing interface.
-	out, err := powershell(ctx, `$items=@(); foreach ($a in @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')) { $cfg=Get-NetIPConfiguration -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue; if (!$cfg) { continue }; $private=@(Get-NetConnectionProfile -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object NetworkCategory -eq 'Private').Count -gt 0; $ips=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -notlike '169.254.*'}); foreach ($ip in $ips) { $items+=@{id=([string]$a.InterfaceGuid)+'|'+$ip.IPAddress;index=[int]$a.ifIndex;name=[string]$a.Name;ip=[string]$ip.IPAddress;prefix=([string]$ip.IPAddress)+'/'+$ip.PrefixLength;private=$private;dns=@($cfg.DNSServer.ServerAddresses)} } }; ConvertTo-Json -Depth 5 -Compress -InputObject @($items)`)
+	// Avoid Get-NetIPConfiguration because its NetIPConfiguration.psm1 script
+	// function lets $ErrorActionPreference='Stop' turn missing MSFT_NetIPInterface
+	// objects (e.g. physical NICs bound to a Hyper-V vSwitch) into terminating errors.
+	out, err := powershell(ctx, `$items=@(); foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up')) { try { $ips=@(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.IPAddress -notlike '169.254.*'}); if ($ips.Count -eq 0) { continue }; $private=$false; try { $private=@(Get-NetConnectionProfile -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object NetworkCategory -eq 'Private').Count -gt 0 } catch {}; $dns=@(); try { $dns=@(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ }) } catch {}; foreach ($ip in $ips) { $items+=@{id=([string]$a.InterfaceGuid)+'|'+$ip.IPAddress;index=[int]$a.ifIndex;name=[string]$a.Name;ip=[string]$ip.IPAddress;prefix=([string]$ip.IPAddress)+'/'+$ip.PrefixLength;private=$private;dns=@($dns)} } } catch { continue } }; ConvertTo-Json -Depth 5 -Compress -InputObject @($items)`)
 	if err != nil {
 		return nil, err
 	}
