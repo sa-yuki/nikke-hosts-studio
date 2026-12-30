@@ -84,7 +84,7 @@ describe('shared selectors & network demo contracts', () => {
 
   it('compares hosts/rules and computes DNS stats', () => {
     const st = {
-      version: '1.4.0',
+      version: '1.4.1',
       mode: 'auto' as const,
       hostsExists: true,
       domains: [],
