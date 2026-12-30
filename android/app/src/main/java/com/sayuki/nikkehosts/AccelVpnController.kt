@@ -25,45 +25,50 @@ class AccelVpnController(
 ) : VpnController {
 
     private val appContext: Context = context.applicationContext
+    private val opLock = Any()
 
     override fun start(): VpnState {
-        // 已有服务在运行：只热加载规则，不重建 TUN
-        if (AccelVpnService.state.running) {
-            AccelVpnService.reloadActiveRules()
-            return state()
-        }
-        val consent = VpnService.prepare(appContext)
-        if (consent != null) {
-            val handler = consentHandler ?: throw IllegalStateException("需要先授予 VPN 权限")
-            if (!handler.requestConsent(consent, consentTimeoutMs)) {
-                throw IllegalStateException("未授予 VPN 权限，已取消加速")
+        synchronized(opLock) {
+            // 已有服务在运行：只热加载规则，不重建 TUN
+            if (AccelVpnService.state.running) {
+                AccelVpnService.reloadActiveRules()
+                return state()
             }
+            val consent = VpnService.prepare(appContext)
+            if (consent != null) {
+                val handler = consentHandler ?: throw IllegalStateException("需要先授予 VPN 权限")
+                if (!handler.requestConsent(consent, consentTimeoutMs)) {
+                    throw IllegalStateException("未授予 VPN 权限，已取消加速")
+                }
+            }
+            val target = detectTargetPackage()
+            val fullDevice = AccelVpnService.isFullDevicePreferred(appContext)
+            val perApp = !fullDevice && target != null
+            AccelVpnService.clearLastError()
+            val intent = Intent(appContext, AccelVpnService::class.java).apply {
+                action = AccelVpnService.ACTION_START
+                putExtra(AccelVpnService.EXTRA_PER_APP, perApp)
+                putExtra(AccelVpnService.EXTRA_TARGET_PACKAGE, target)
+            }
+            appContext.startForegroundService(intent)
+            return awaitStart()
         }
-        val target = detectTargetPackage()
-        val fullDevice = AccelVpnService.isFullDevicePreferred(appContext)
-        val perApp = !fullDevice && target != null
-        AccelVpnService.clearLastError()
-        val intent = Intent(appContext, AccelVpnService::class.java).apply {
-            action = AccelVpnService.ACTION_START
-            putExtra(AccelVpnService.EXTRA_PER_APP, perApp)
-            putExtra(AccelVpnService.EXTRA_TARGET_PACKAGE, target)
-        }
-        appContext.startForegroundService(intent)
-        return awaitStart()
     }
 
     override fun stop(): VpnState {
-        val current = AccelVpnService.state
-        if (!current.running) return current.copy(available = true)
-        val intent = Intent(appContext, AccelVpnService::class.java).setAction(AccelVpnService.ACTION_STOP)
-        appContext.startService(intent)
-        val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            val st = AccelVpnService.state
-            if (!st.running) return st.copy(available = true)
-            Thread.sleep(POLL_MS)
+        synchronized(opLock) {
+            val current = AccelVpnService.state
+            if (!current.running) return current.copy(available = true)
+            val intent = Intent(appContext, AccelVpnService::class.java).setAction(AccelVpnService.ACTION_STOP)
+            appContext.startService(intent)
+            val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+            while (System.currentTimeMillis() < deadline) {
+                val st = AccelVpnService.state
+                if (!st.running) return st.copy(available = true)
+                Thread.sleep(POLL_MS)
+            }
+            return AccelVpnService.state.copy(available = true)
         }
-        return AccelVpnService.state.copy(available = true)
     }
 
     override fun state(): VpnState = AccelVpnService.state.copy(
@@ -72,8 +77,10 @@ class AccelVpnController(
     )
 
     override fun setFullDevice(fullDevice: Boolean): VpnState {
-        AccelVpnService.setFullDevicePreferred(appContext, fullDevice)
-        return state()
+        synchronized(opLock) {
+            AccelVpnService.setFullDevicePreferred(appContext, fullDevice)
+            return state()
+        }
     }
 
     override fun reload(): VpnState {

@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
@@ -17,9 +19,13 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 本地 DNS 加速服务：
@@ -35,6 +41,9 @@ class AccelVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var proxy: DnsProxy? = null
+    private var lastStartId: Int = 0
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val cachedUpstreams = AtomicReference<List<String>>(FALLBACK_UPSTREAMS)
 
     override fun onCreate() {
         super.onCreate()
@@ -42,6 +51,7 @@ class AccelVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_STOP -> {
                 stopVpn("已停止")
@@ -49,6 +59,8 @@ class AccelVpnService : VpnService() {
             }
             ACTION_START, null -> {
                 if (state.running) {
+                    // Android 8+ 要求每次 startForegroundService 都调用 startForeground
+                    startForegroundCompat(buildNotification(state.message.ifBlank { "加速运行中" }))
                     reloadActiveRules()
                     return START_STICKY
                 }
@@ -108,6 +120,7 @@ class AccelVpnService : VpnService() {
 
         val pfd = builder.establish()
             ?: throw IllegalStateException("建立 VPN 接口失败（可能已有其他 VPN 在运行）")
+        registerUpstreamMonitor()
         val input = FileInputStream(pfd.fileDescriptor)
         val output = FileOutputStream(pfd.fileDescriptor)
         val dProxy = DnsProxy(
@@ -115,7 +128,7 @@ class AccelVpnService : VpnService() {
             output = output,
             store = RuleStore(filesDir),
             dnsLog = sharedDnsLog,
-            upstreamProvider = { upstreamServers() },
+            upstreamProvider = { cachedUpstreams.get() },
             protectSocket = { socket -> this@AccelVpnService.protect(socket) },
         )
         tun = pfd
@@ -132,7 +145,7 @@ class AccelVpnService : VpnService() {
             available = true,
             targetPackage = if (usePerApp) targetPackage else null,
             perApp = usePerApp,
-            startedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()),
+            startedAt = LocalDateTime.now().format(START_TIME_FMT),
             message = if (usePerApp) "已接管 $targetPackage 的 DNS 查询" else "全机 DNS 模式（已排除本应用）",
             fullDevice = isFullDevicePreferred(this),
         )
@@ -141,6 +154,7 @@ class AccelVpnService : VpnService() {
 
     private fun stopVpn(reason: String) {
         val hadSomething = proxy != null || tun != null || state.running
+        unregisterUpstreamMonitor()
         try {
             proxy?.stop()
         } catch (e: Exception) {
@@ -166,35 +180,114 @@ class AccelVpnService : VpnService() {
             )
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (lastStartId > 0) stopSelf(lastStartId) else stopSelf()
     }
 
     private fun fail(message: String) {
         lastError = message
         stopVpn(message)
-        state = VpnState(running = false, available = true, message = message)
+        state = VpnState(
+            running = false,
+            available = true,
+            message = message,
+            fullDevice = isFullDevicePreferred(this),
+        )
     }
 
-    /** 当前底层网络的 DNS 服务器（排除 VPN 自身与虚拟 DNS）；取不到时用公共 DNS 兜底。 */
-    private fun upstreamServers(): List<String> {
-        val out = LinkedHashSet<String>()
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        if (cm != null) {
-            @Suppress("DEPRECATION")
-            val networks = cm.allNetworks
-            for (network in networks) {
-                val caps = cm.getNetworkCapabilities(network) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                val lp = cm.getLinkProperties(network) ?: continue
-                for (addr in lp.dnsServers) {
-                    val host = addr.hostAddress ?: continue
-                    if (host.isNotBlank() && host != DNS_ADDRESS) out.add(host)
-                }
+    private fun registerUpstreamMonitor() {
+        unregisterUpstreamMonitor()
+        refreshCachedUpstreams(null)
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                refreshCachedUpstreams(network)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val caps = cm.getNetworkCapabilities(network)
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                val list = extractUpstreams(linkProperties)
+                if (list.isNotEmpty()) cachedUpstreams.set(list) else refreshCachedUpstreams(null)
+            }
+
+            override fun onLost(network: Network) {
+                refreshCachedUpstreams(null)
             }
         }
-        if (out.isEmpty()) out.addAll(FALLBACK_UPSTREAMS)
-        return out.toList()
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (e: Exception) {
+            Log.w(TAG, "registerDefaultNetworkCallback failed", e)
+        }
+    }
+
+    private fun unregisterUpstreamMonitor() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun refreshCachedUpstreams(preferred: Network?) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            cachedUpstreams.set(FALLBACK_UPSTREAMS)
+            return
+        }
+        val candidates = LinkedHashSet<Network>()
+        if (preferred != null) candidates.add(preferred)
+        cm.activeNetwork?.let { candidates.add(it) }
+        val v4 = LinkedHashSet<String>()
+        val v6 = LinkedHashSet<String>()
+        for (net in candidates) {
+            val caps = cm.getNetworkCapabilities(net) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            val lp = cm.getLinkProperties(net) ?: continue
+            collectUpstreams(lp, v4, v6)
+        }
+        val merged = ArrayList<String>(v4.size + v6.size)
+        merged.addAll(v4)
+        merged.addAll(v6)
+        if (merged.isEmpty()) merged.addAll(FALLBACK_UPSTREAMS)
+        cachedUpstreams.set(merged)
+    }
+
+    private fun extractUpstreams(lp: LinkProperties): List<String> {
+        val v4 = LinkedHashSet<String>()
+        val v6 = LinkedHashSet<String>()
+        collectUpstreams(lp, v4, v6)
+        val merged = ArrayList<String>(v4.size + v6.size)
+        merged.addAll(v4)
+        merged.addAll(v6)
+        return merged
+    }
+
+    private fun collectUpstreams(lp: LinkProperties, v4: MutableSet<String>, v6: MutableSet<String>) {
+        for (addr in lp.dnsServers) {
+            if (!isUsableUpstream(addr)) continue
+            val host = addr.hostAddress ?: continue
+            if (host.isBlank() || host == DNS_ADDRESS) continue
+            if (addr is Inet4Address) v4.add(host) else if (addr is Inet6Address) v6.add(host)
+        }
+    }
+
+    private fun isUsableUpstream(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isMulticastAddress || addr.isLinkLocalAddress) {
+            return false
+        }
+        // 排除已废弃的 IPv6 站点本地 DNS（fec0::/10）
+        if (addr is Inet6Address) {
+            val b = addr.address
+            if (b.size == 16 && (b[0].toInt() and 0xFF) == 0xFE && (b[1].toInt() and 0xC0) == 0xC0) {
+                return false
+            }
+        }
+        return true
     }
 
     // ---------- 通知 ----------
@@ -283,6 +376,7 @@ class AccelVpnService : VpnService() {
 
         /** 底层网络取不到 DNS 时的兜底上游 */
         private val FALLBACK_UPSTREAMS = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8", "1.1.1.1")
+        private val START_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
 
         @Volatile
         var state: VpnState = VpnState(running = false, available = true, message = "加速未运行")

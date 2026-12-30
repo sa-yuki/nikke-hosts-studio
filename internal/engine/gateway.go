@@ -57,6 +57,7 @@ func (e *Engine) gatewayV6Seeds(domain string) []string {
 	if !IsGatewayDomain(domain) {
 		return nil
 	}
+	v6Seeds := e.v6SeedsSnapshot()
 	out := []string{}
 	for _, d := range Domains {
 		if !IsGatewayDomain(d.Domain) {
@@ -67,7 +68,7 @@ func (e *Engine) gatewayV6Seeds(domain string) []string {
 				out = append(out, ip)
 			}
 		}
-		for _, ip := range e.v6Seeds[d.Domain] {
+		for _, ip := range v6Seeds[d.Domain] {
 			if !containsString(out, ip) {
 				out = append(out, ip)
 			}
@@ -79,7 +80,7 @@ func (e *Engine) gatewayV6Seeds(domain string) []string {
 // gatewaySiblingV6Seeds 返回同族中不属于本域名自有 IPv6 种子的额外候选。
 func (e *Engine) gatewaySiblingV6Seeds(domain string) []string {
 	own := append([]string{}, BuiltinV6Seeds[domain]...)
-	own = append(own, e.v6Seeds[domain]...)
+	own = append(own, e.v6SeedsFor(domain)...)
 	out := []string{}
 	for _, ip := range e.gatewayV6Seeds(domain) {
 		if !containsString(own, ip) {

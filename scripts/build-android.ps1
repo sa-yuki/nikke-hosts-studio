@@ -3,7 +3,8 @@
 # Steps: gomobile bind ./mobile -> android\app\libs\nikkeengine.aar -> gradle assembleDebug
 #
 # Requirements:
-#   - Go 1.23+
+#   - Go 1.24+
+#   - Node.js 22+
 #   - JDK 17+ and Gradle 8.9+ (or Android Studio with a Gradle wrapper)
 #   - Android SDK: platform android-35, build-tools
 #   - Android NDK (r26+), env ANDROID_NDK_HOME; SDK via ANDROID_HOME / ANDROID_SDK_ROOT
@@ -23,7 +24,7 @@ function Find-Go {
     foreach ($cand in @("C:\Program Files\Go\bin\go.exe", "D:\develop\go\bin\go.exe")) {
         if (Test-Path $cand) { return $cand }
     }
-    throw "Go not found. Install Go 1.23+ and add it to PATH."
+    throw "Go not found. Install Go 1.24+ and add it to PATH."
 }
 
 $go = Find-Go
@@ -43,14 +44,19 @@ Write-Host "==> Check gomobile CLI" -ForegroundColor Cyan
 $goPath = & $go env GOPATH
 $binDir = Join-Path $goPath "bin"
 $gomobile = Join-Path $binDir "gomobile.exe"
-if (-not (Test-Path $gomobile)) {
-    Write-Host "    gomobile not found, installing golang.org/x/mobile/cmd/gomobile@$mobileVersion ..." -ForegroundColor Yellow
+$gobind = Join-Path $binDir "gobind.exe"
+if (-not (Test-Path $gomobile) -or -not (Test-Path $gobind)) {
+    Write-Host "    gomobile/gobind not found, installing golang.org/x/mobile/cmd/{gomobile,gobind}@$mobileVersion ..." -ForegroundColor Yellow
     & $go install golang.org/x/mobile/cmd/gomobile@$mobileVersion
     if ($LASTEXITCODE -ne 0) { throw "go install gomobile failed" }
     & $go install golang.org/x/mobile/cmd/gobind@$mobileVersion
     if ($LASTEXITCODE -ne 0) { throw "go install gobind failed" }
+    $env:PATH = "$binDir;$env:PATH"
+    & $gomobile init
+    if ($LASTEXITCODE -ne 0) { throw "gomobile init failed" }
+} else {
+    $env:PATH = "$binDir;$env:PATH"
 }
-$env:PATH = "$binDir;$env:PATH"
 
 Write-Host "==> gomobile bind ./mobile -> android\app\libs\nikkeengine.aar" -ForegroundColor Cyan
 $libs = Join-Path $root "android\app\libs"
@@ -63,6 +69,19 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "gomobile bind failed. If it asks for golang.org/x/mobile in go.mod, run: go get -tool golang.org/x/mobile/cmd/gobind"
     }
+} finally {
+    Pop-Location
+}
+
+Write-Host "==> Build frontend (Vite + Vue 3)" -ForegroundColor Cyan
+$npm = Get-Command npm -ErrorAction SilentlyContinue
+if (-not $npm) { throw "npm not found. Install Node.js 22+ and add it to PATH." }
+Push-Location (Join-Path $root "frontend")
+try {
+    & $npm.Source ci
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+    & $npm.Source run build
+    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
 } finally {
     Pop-Location
 }

@@ -28,16 +28,25 @@ jobs:
           go-version: "1.24"
           cache: true
 
-      - name: Run Go unit tests
-        run: go test ./...
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Run frontend render, contract & domain coverage tests
-        run: node --test scripts/forum-coverage.test.mjs scripts/level-infinite-pass.test.mjs scripts/mobile-bridge.test.mjs scripts/mobile-ui.test.mjs
+      - name: Install, typecheck, test & build frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run test
+          npm --prefix frontend run build
+
+      - name: Run Go unit tests
+        run: go test ./...
+
+      - name: Run repository contract & domain coverage tests
+        run: node --test scripts/*.test.mjs
 
   build:
     needs: test
@@ -52,6 +61,13 @@ jobs:
         with:
           go-version: "1.24"
           cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Build exe + zip (installs Wails CLI if needed)
         shell: pwsh
@@ -126,6 +142,18 @@ jobs:
           gomobile bind -target=android/arm64 -androidapi 26 -trimpath \
             -javapkg=com.sayuki.nikkehosts \
             -o android/app/libs/nikkeengine.aar ./mobile
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend dist for Android WebView
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

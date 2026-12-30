@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+globalThis.location = { search: '' };
+globalThis.window = {};
+
+const { fmtRate, ipRates, snapshotDiff } = await import('../frontend/src/shared/selectors/network.js');
+const { createNetworkDemo } = await import('../frontend/src/shared/api/network-demo.js');
+
+const entry = { domain: 'nikke-jp.com', ip: '43.174.12.42', family: 4 };
+
+test('idle, missing processes and unavailable samples remain distinct', () => {
+  assert.equal(fmtRate(null), '—');
+  assert.equal(fmtRate(0), '0.00 MiB/s');
+  assert.equal(fmtRate(NaN), '—');
+  for (const status of ['stopped', 'warming', 'error', 'no_process', 'stale']) {
+    assert.equal(ipRates({ running: true, status, rates: [{ ip: entry.ip, bps: 1024 }] }).size, 0);
+  }
+});
+
+test('IP rows sum selected processes once without inventing domain attribution', () => {
+  const m = {
+    running: true,
+    status: 'running',
+    rates: [
+      { pid: 7, name: 'game.exe', protocol: 'tcp', ip: entry.ip, bps: 1048576 },
+      { pid: 8, name: 'launcher.exe', protocol: 'tcp', ip: entry.ip, bps: 524288 },
+    ],
+  };
+  assert.equal(ipRates(m).get(entry.ip), 1572864);
+});
+
+test('share snapshot diff includes additions removals and changes', () => {
+  const diff = snapshotDiff(
+    { entries: [entry, { domain: 'nikke-kr.com', ip: '1.1.1.1' }] },
+    { entries: [{ ...entry, ip: '8.8.8.8' }, { domain: 'cloud.nikke-kr.com', ip: '9.9.9.9' }] },
+  );
+  assert.equal(diff.length, 3);
+  assert.deepEqual(diff.find((d) => d.domain === 'nikke-kr.com').after, []);
+});
+
+test('sharing UI source is explicit and contains offline recovery information', async () => {
+  const src = await readFile(new URL('../frontend/src/desktop/views/NetworkWorkspace.vue', import.meta.url), 'utf8');
+  assert.match(src, /预览并开启/);
+  assert.match(src, /睡眠/);
+  assert.match(src, /DHCP/);
+  assert.match(src, /iPhone/);
+  assert.match(src, /私人 DNS/);
+});
+
+test('demo covers independent services and stale preview rejection', async () => {
+  let entries = [entry];
+  const api = createNetworkDemo(async () => ({ domains: [{ domain: entry.domain }], current: entries }));
+  const preview = await api.previewSharing();
+  entries = [{ ...entry, ip: '8.8.8.8' }];
+  await assert.rejects(() => api.startSharing({ previewId: preview.snapshot.id }));
+  const next = await api.previewSharing();
+  await api.startSharing({ previewId: next.snapshot.id });
+  await api.startMonitor({ processes: await api.getProcesses() });
+  await api.stopMonitor();
+  const s = await api.getDesktopState();
+  assert.equal(s.sharing.running, true);
+  assert.equal(s.monitor.running, false);
+  await api.stopSharing();
+  assert.equal((await api.getDesktopState()).sharing.running, false);
+});
+
+test('module share demo supports multi-client iOS formats, sources, stale rejection and independence', async () => {
+  let current = [
+    entry,
+    { domain: 'jp-lobby.nikke-kr.com', ip: '2402:4e00::1', family: 6 },
+    { domain: 'www.youtube.com', ip: '142.250.66.78', family: 4 },
+  ];
+  const recommended = [{ domain: 'cloud.nikke-kr.com', ip: '43.132.85.192', family: 4 }];
+  const api = createNetworkDemo(async () => ({
+    domains: [
+      { domain: entry.domain },
+      { domain: 'jp-lobby.nikke-kr.com' },
+      { domain: 'www.youtube.com' },
+      { domain: 'cloud.nikke-kr.com' },
+    ],
+    current,
+    entries: recommended,
+  }));
+
+  const prev = await api.previewModuleShare({ source: 'hosts', includeDirectRules: true });
+  assert.equal(prev.artifacts.length, 7);
+  assert.deepEqual(prev.excludedDirect, ['www.youtube.com']);
+  const stash = prev.artifacts.find((a) => a.id === 'stash');
+  assert.match(stash.content, /'jp-lobby\.nikke-kr\.com': '2402:4e00::1'/);
+  assert.doesNotMatch(stash.content, /www\.youtube\.com,DIRECT/);
+
+  const recPrev = await api.previewModuleShare({ source: 'recommended', includeDirectRules: false });
+  assert.equal(recPrev.source, 'recommended');
+  assert.equal(recPrev.directRuleCount, 0);
+  const clashProfile = recPrev.artifacts.find((a) => a.id === 'clash-profile');
+  assert.match(clashProfile.content, /MATCH,DIRECT/);
+  assert.doesNotMatch(clashProfile.content, /DOMAIN,cloud\.nikke-kr\.com,DIRECT/);
+
+  current = [{ domain: entry.domain, ip: '8.8.8.8', family: 4 }];
+  await assert.rejects(() => api.startModuleShare({ source: 'hosts', previewId: prev.snapshot.id, includeDirectRules: true }));
+
+  const fresh = await api.previewModuleShare({ source: 'hosts', includeDirectRules: true });
+  await api.startModuleShare({ source: 'hosts', previewId: fresh.snapshot.id, includeDirectRules: true });
+  await api.startSharing({ previewId: (await api.previewSharing()).snapshot.id });
+  const running = await api.getDesktopState();
+  assert.equal(running.moduleShare.running, true);
+  assert.equal(running.sharing.running, true);
+  assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'shadowrocket').installUrl.startsWith('shadowrocket://install?module='));
+  assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'stash').installUrl.startsWith('stash://install-override?url='));
+  assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'clash-profile').installUrl.startsWith('clash://install-config?url='));
+
+  await api.stopModuleShare();
+  const after = await api.getDesktopState();
+  assert.equal(after.moduleShare.running, false);
+  assert.equal(after.sharing.running, true);
+  await api.stopSharing();
+});

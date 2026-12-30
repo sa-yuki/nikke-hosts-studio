@@ -368,6 +368,13 @@ func (e *Engine) dohLookupAllContext(ctx context.Context, domain string, qtype u
 	return append([]string{}, out...)
 }
 
+const (
+	// dnsMaxConcurrentQueries 限制全引擎同时在飞的公共 UDP DNS 查询数，避免并行准备阶段瞬时打开上千个 UDP socket 导致家用路由器丢包。
+	dnsMaxConcurrentQueries = 96
+	// dnsDeadFailThreshold 单台公共 DNS 连续失败达到该次数后再在本轮扫描内跳过，避免偶发抖动误拉黑健康服务器。
+	dnsDeadFailThreshold = 3
+)
+
 // resetDNSCache 清空 DNS 查询缓存与失败标记（每次 Scan 开始时调用，避免一次抖动永久禁用服务器）。
 func (e *Engine) resetDNSCache() {
 	e.cache.mu.Lock()
@@ -375,8 +382,40 @@ func (e *Engine) resetDNSCache() {
 	e.cache.doh = map[string][]string{}
 	e.cache.sys = map[string][]string{}
 	e.cache.dnsDead = map[string]bool{}
+	e.cache.dnsFails = map[string]int{}
 	e.cache.dohDead = map[string]bool{}
 	e.cache.mu.Unlock()
+}
+
+func (e *Engine) acquireDNSSem(ctx context.Context) bool {
+	if e.dnsSem == nil {
+		return true
+	}
+	select {
+	case e.dnsSem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (e *Engine) releaseDNSSem() {
+	if e.dnsSem != nil {
+		<-e.dnsSem
+	}
+}
+
+func (e *Engine) recordDNSServerResult(server string, ok bool) {
+	e.cache.mu.Lock()
+	defer e.cache.mu.Unlock()
+	if ok {
+		delete(e.cache.dnsFails, server)
+		return
+	}
+	e.cache.dnsFails[server]++
+	if e.cache.dnsFails[server] >= dnsDeadFailThreshold {
+		e.cache.dnsDead[server] = true
+	}
 }
 
 // dnsLookupAll 同时向所有可用的内置 IPv4 / IPv6 DNS 查询并合并去重。
@@ -422,9 +461,13 @@ func (e *Engine) dnsLookupAllContext(ctx context.Context, domain string, qtype u
 		ips    []string
 		ok     bool
 	}
-	// 所有服务器一次性并发查询：单台超时 1s 只影响自己，不再把整轮解析拆成多批串行等待。
+	// 受全局信号量保护的并发查询：单台超时 1s 只影响自己，同时防止上千 UDP socket 瞬时洪泛。
 	results := make([]res, len(live))
 	parallelForCtx(ctx, len(live), len(live), func(i int) {
+		if !e.acquireDNSSem(ctx) {
+			return
+		}
+		defer e.releaseDNSSem()
 		ips, ok := dnsQueryContext(ctx, live[i], domain, qtype, 0)
 		results[i] = res{live[i], ips, ok}
 	})
@@ -439,10 +482,11 @@ func (e *Engine) dnsLookupAllContext(ctx context.Context, domain string, qtype u
 	}
 	out := []string{}
 	for _, r := range results {
+		if r.server == "" {
+			continue
+		}
+		e.recordDNSServerResult(r.server, r.ok)
 		if !r.ok {
-			e.cache.mu.Lock()
-			e.cache.dnsDead[r.server] = true
-			e.cache.mu.Unlock()
 			continue
 		}
 		for _, ip := range r.ips {

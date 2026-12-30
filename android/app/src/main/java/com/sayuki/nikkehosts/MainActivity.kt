@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.sayuki.nikkehosts.mobile.Engine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -35,6 +38,8 @@ class MainActivity : Activity(), VpnConsentHandler {
     private lateinit var dnsLog: DnsLog
     private var engine: Engine? = null
     private var pendingConsent: ((Boolean) -> Unit)? = null
+    // 用 Any? 保存避免 API 26–32 设备类校验阶段加载 API 33 的 OnBackInvokedCallback
+    private var backCallback: Any? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,9 +58,11 @@ class MainActivity : Activity(), VpnConsentHandler {
             filesDir = filesDir,
         )
 
+        val initialDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
         webView = WebView(this)
-        webView.setBackgroundColor(Color.rgb(243, 245, 249))
         setContentView(webView)
+        applySystemBars(initialDark)
 
         bridge = EngineBridge(eng, webView, localApi) { dark -> applySystemBars(dark) }
         eng.setSink(bridge)
@@ -69,9 +76,18 @@ class MainActivity : Activity(), VpnConsentHandler {
             displayZoomControls = false
         }
         webView.webViewClient = LocalAssetClient()
-        // 注入对象名必须与 frontend/api.js 里的 window.NikkeNative 一致。
+        // 注入对象名必须与 frontend/src/shared/api/bridge.js 里的 window.NikkeNative 一致。
         webView.addJavascriptInterface(bridge, "NikkeNative")
         webView.loadUrl("https://$ASSET_HOST/mobile.html")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
 
         requestNotificationPermissionIfNeeded()
     }
@@ -91,15 +107,11 @@ class MainActivity : Activity(), VpnConsentHandler {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                 )
         }
-        webView.setBackgroundColor(if (dark) Color.rgb(9, 11, 17) else Color.rgb(243, 245, 249))
+        // 与 frontend/src/styles/tokens.css 的 --ui-canvas（#0d0f14 / #f6f7f9）保持一致
+        webView.setBackgroundColor(if (dark) Color.rgb(13, 15, 20) else Color.rgb(246, 247, 249))
     }
 
-    /**
-     * 系统返回键：先交给页面处理（关闭弹层 → 退出子页 → 回到「加速」Tab），
-     * 页面返回 false 时才退出 Activity。
-     */
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
+    private fun handleBackNavigation() {
         val js = "(function(){try{return window.__nikkeBack?!!window.__nikkeBack():false}catch(e){return false}})()"
         webView.evaluateJavascript(js) { result ->
             if (result != "true") {
@@ -108,7 +120,26 @@ class MainActivity : Activity(), VpnConsentHandler {
         }
     }
 
+    /**
+     * 系统返回键（API 26–32 回退路径；API 33+ 走 OnBackInvokedCallback）：
+     * 先交给页面处理（关闭弹层 → 退出子页 → 回到「加速」Tab），页面返回 false 时才退出 Activity。
+     */
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        handleBackNavigation()
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            (backCallback as? OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+            backCallback = null
+        }
+        val prevConsent = pendingConsent
+        pendingConsent = null
+        prevConsent?.invoke(false)
+
         bridge.shutdown()
         engine?.close()
         engine = null
@@ -123,6 +154,12 @@ class MainActivity : Activity(), VpnConsentHandler {
         val latch = CountDownLatch(1)
         val granted = AtomicBoolean(false)
         runOnUiThread {
+            if (isFinishing || isDestroyed) {
+                latch.countDown()
+                return@runOnUiThread
+            }
+            // 若存在未完成的上一次授权回调，先以 false 释放避免旧工作线程干等 60s
+            pendingConsent?.invoke(false)
             pendingConsent = { ok ->
                 granted.set(ok)
                 latch.countDown()
@@ -169,13 +206,13 @@ class MainActivity : Activity(), VpnConsentHandler {
     /**
      * 本地资源通过虚拟 https 源提供：
      *   - 避免 file:// 下 ES Modules 被 CORS 拦截；
-     *   - 不依赖网络，也不受明文流量策略影响；
-     *   - APK 内的 assets/frontend/ 由 Gradle syncFrontendAssets 从仓库 frontend/ 同步。
+     *   - 禁止特权 WebView（暴露 NikkeNative）发起任何非本地源的外链子资源请求；
+     *   - APK 内的 assets/frontend/ 由 Gradle syncFrontendAssets 从 frontend/dist/ 同步。
      */
     private inner class LocalAssetClient : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
             val uri = request.url
-            if (uri.host != ASSET_HOST) return null
+            if (uri.scheme != "https" || uri.host != ASSET_HOST) return forbidden()
             val path = uri.path?.trimStart('/').orEmpty()
             if (path.isEmpty() || path.contains("..") || path.contains("\\")) return notFound()
             return try {
@@ -187,8 +224,19 @@ class MainActivity : Activity(), VpnConsentHandler {
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            return request.url.host != ASSET_HOST
+            return request.url.scheme != "https" || request.url.host != ASSET_HOST
         }
+    }
+
+    private fun forbidden(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Forbidden",
+            emptyMap<String, String>(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
     }
 
     private fun notFound(): WebResourceResponse {
@@ -213,6 +261,7 @@ class MainActivity : Activity(), VpnConsentHandler {
         "jpg", "jpeg" -> "image/jpeg"
         "svg" -> "image/svg+xml"
         "ico" -> "image/x-icon"
+        "woff2" -> "font/woff2"
         "txt" -> "text/plain"
         else -> "application/octet-stream"
     }

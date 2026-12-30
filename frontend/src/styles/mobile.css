@@ -1,0 +1,110 @@
+/* Mobile shell layout (Android WebView · safe-area + sticky CTAs without mask clipping) */
+
+html, body, #app {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.m-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  max-width: 540px;
+  margin: 0 auto;
+  background: var(--ui-canvas);
+  overflow: hidden;
+}
+
+.m-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  background: var(--ui-glass);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  z-index: 20;
+}
+
+.m-topbar.is-scrolled {
+  border-bottom-color: var(--ui-border);
+  box-shadow: 0 4px 12px -8px rgba(20, 23, 31, 0.18);
+}
+
+.m-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px 20px;
+}
+
+.m-tabbar {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ui-border);
+  z-index: 20;
+  transition: box-shadow 0.16s ease;
+}
+
+.m-tabbar.has-more {
+  box-shadow: 0 -8px 20px -12px rgba(20, 23, 31, 0.22);
+}
+html[data-theme="dark"] .m-tabbar.has-more {
+  box-shadow: 0 -10px 24px -10px rgba(0, 0, 0, 0.72);
+}
+
+.m-sticky-cta {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -14px -20px;
+  padding: 10px 14px 14px;
+  background: var(--ui-glass);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--ui-border);
+}
+
+.m-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border);
+}
+
+.m-seg-btn {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.m-seg-btn.active {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  box-shadow: 0 1px 3px rgba(20, 23, 31, 0.1);
+}
+
+.m-toast-root {
+  right: 12px;
+  left: 12px;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  max-width: 516px;
+  margin: 0 auto;
+}

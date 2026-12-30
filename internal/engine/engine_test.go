@@ -1167,4 +1167,156 @@ func TestHTTPGetBytesContextCancel(t *testing.T) {
 	}
 }
 
+func TestRemoveV6SeedClearsCacheAndConcurrency(t *testing.T) {
+	e, paths, _ := testEngine(t)
+	domain := "jp-lobby.nikke-kr.com"
+	ip := "240e:353:3002:c600::99"
+
+	if err := os.WriteFile(paths.IPv6SeedsFile, []byte(ip+" "+domain+"\n"), 0o644); err != nil {
+		t.Fatalf("write seeds: %v", err)
+	}
+	e.reloadV6Seeds()
+	if got := e.v6SeedsFor(domain); len(got) != 1 || got[0] != ip {
+		t.Fatalf("expected loaded seed %q, got %v", ip, got)
+	}
+
+	if err := e.RemoveV6Seed(domain, ip); err != nil {
+		t.Fatalf("RemoveV6Seed failed: %v", err)
+	}
+	if got := e.v6SeedsFor(domain); len(got) != 0 {
+		t.Fatalf("expected removed domain seed to be cleared from cache, got %v", got)
+	}
+	st := e.GetState()
+	for _, s := range st.V6Seeds {
+		if s.Domain == domain && s.IP == ip {
+			t.Fatalf("GetState still returned removed v6 seed: %+v", s)
+		}
+	}
+
+	// 并发读写不应触发 race 或 panic
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				e.reloadV6Seeds()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_ = e.v6SeedsSnapshot()
+				_ = e.gatewaySiblingV6Seeds(domain)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestGatewayScanIncludesUserV6Seed(t *testing.T) {
+	e, paths, _ := testEngine(t)
+	domain := "jp-lobby.nikke-kr.com"
+	userIP := "240e:353:3002:c600::88"
+	if err := os.WriteFile(paths.IPv6SeedsFile, []byte(userIP+" "+domain+"\n"), 0o644); err != nil {
+		t.Fatalf("write seeds: %v", err)
+	}
+	e.reloadV6Seeds()
+
+	var mu sync.Mutex
+	probed := map[string]bool{}
+	e.tcpProbeFn = func(_ context.Context, ip string, _ bool) *int {
+		mu.Lock()
+		probed[ip] = true
+		mu.Unlock()
+		return nil // 预检返回不通即可，只验证用户手填 IPv6 种子进入候选预检
+	}
+
+	var item Domain
+	for _, d := range Domains {
+		if d.Domain == domain {
+			item = d
+			break
+		}
+	}
+	if item.Domain == "" {
+		t.Fatalf("domain %s not found in Domains", domain)
+	}
+	var dlog domainLog
+	_ = e.scanDomain(context.Background(), item, prepInfo{}, ScanRequest{Mode: "ipv6", Speed: false}, "ipv6", true, &dlog, nil)
+
+	mu.Lock()
+	seen := probed[userIP]
+	mu.Unlock()
+	if !seen {
+		t.Fatalf("expected gateway scan to probe user IPv6 seed %s, probed=%v", userIP, probed)
+	}
+}
+
+func TestHTTPGetBytesRejectsNon200AndValidatesEpinelConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/err":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":"upstream failed"}`))
+		case "/ok":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ResourceBaseURL":"https://cloud.nikke-kr.com/abc"}`))
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := httpGetBytesContext(context.Background(), srv.URL+"/err", nil, 2*time.Second, 1024); err == nil {
+		t.Fatal("httpGetBytesContext should reject HTTP 502 response")
+	}
+	body, err := httpGetBytesContext(context.Background(), srv.URL+"/ok", nil, 2*time.Second, 1024)
+	if err != nil || len(body) == 0 {
+		t.Fatalf("httpGetBytesContext /ok failed: err=%v len=%d", err, len(body))
+	}
+
+	if isValidEpinelConfig(map[string]any{"error": "rate limited"}) {
+		t.Fatal("isValidEpinelConfig should reject error JSON without ResourceBaseURL/StaticDataMpk")
+	}
+	if !isValidEpinelConfig(map[string]any{"ResourceBaseURL": "https://cloud.nikke-kr.com/x"}) {
+		t.Fatal("isValidEpinelConfig should accept ResourceBaseURL")
+	}
+	if !isValidEpinelConfig(map[string]any{"StaticDataMpk": map[string]any{"Url": "https://cloud.nikke-kr.com/y"}}) {
+		t.Fatal("isValidEpinelConfig should accept StaticDataMpk")
+	}
+}
+
+func TestDNSServerFailThresholdAndSemaphore(t *testing.T) {
+	e, _, _ := testEngine(t)
+	srv := "8.8.8.8"
+
+	// 连续失败 2 次不应拉黑
+	e.recordDNSServerResult(srv, false)
+	e.recordDNSServerResult(srv, false)
+	if e.cache.dnsDead[srv] {
+		t.Fatal("server should not be marked dead after 2 failures")
+	}
+	// 成功一次后失败计数清零
+	e.recordDNSServerResult(srv, true)
+	e.recordDNSServerResult(srv, false)
+	e.recordDNSServerResult(srv, false)
+	if e.cache.dnsDead[srv] {
+		t.Fatal("server failure counter should have reset after success")
+	}
+	// 第 3 次连续失败才拉黑
+	e.recordDNSServerResult(srv, false)
+	if !e.cache.dnsDead[srv] {
+		t.Fatalf("server should be marked dead after %d consecutive failures", dnsDeadFailThreshold)
+	}
+
+	// 验证信号量支持 ctx 取消
+	e.dnsSem = make(chan struct{}, 1)
+	e.dnsSem <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if e.acquireDNSSem(ctx) {
+		t.Fatal("acquireDNSSem should return false when ctx is cancelled")
+	}
+	<-e.dnsSem
+}
+
 var _ = errors.New

@@ -629,10 +629,12 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 		addRaw(gatewaySiblingSeeds(domain), "sibling")
 	}
 	if v6OK {
+		addRaw(e.v6SeedsFor(domain), "v6seed")
 		if isGateway {
+			if len(p.dynV6) > 0 {
+				addRaw(BuiltinV6Seeds[domain], "v6seed")
+			}
 			addRaw(e.gatewaySiblingV6Seeds(domain), "sibling")
-		} else {
-			addRaw(e.v6Seeds[domain], "v6seed")
 		}
 		addRaw(dynV6, "dynamic_v6")
 	}
