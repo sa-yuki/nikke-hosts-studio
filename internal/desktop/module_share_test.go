@@ -52,8 +52,11 @@ func TestBuildModuleArtifactsFormatsAndDirectExclusions(t *testing.T) {
 		t.Fatal("surge/loon INI content diverged from shadowrocket")
 	}
 
-	// Stash YAML override: single quoted string and YAML array for dual-stack.
+	// Stash YAML override: single quoted string and YAML array for dual-stack; enables IPv6 when IPv6 hosts exist.
 	stash := byID["stash"].Content
+	if !strings.Contains(stash, "ipv6: true\ndns:\n  ipv6: true\n") {
+		t.Fatalf("missing IPv6 enablement in stash override when IPv6 hosts are present:\n%s", stash)
+	}
 	if !strings.Contains(stash, "  'cloud.nikke-kr.com': '43.174.12.42'\n") {
 		t.Fatalf("missing single-IP YAML host in stash:\n%s", stash)
 	}
@@ -73,8 +76,20 @@ func TestBuildModuleArtifactsFormatsAndDirectExclusions(t *testing.T) {
 	if byID["clash-override"].Filename != "nikke-hosts-clash-override.js" {
 		t.Fatalf("unexpected clash override filename: %q", byID["clash-override"].Filename)
 	}
-	if !strings.Contains(clashOverride, "function main(config)") || !strings.Contains(clashOverride, "config.dns['use-hosts'] = true;") || !strings.Contains(clashOverride, "'jp-lobby.nikke-kr.com': ['43.174.250.69', '2402:4e00::1']") || !strings.Contains(clashOverride, "'DOMAIN,cloud.nikke-kr.com,DIRECT'") || strings.Contains(clashOverride, "www.youtube.com,DIRECT") {
+	if !strings.Contains(clashOverride, "function main(config)") || !strings.Contains(clashOverride, "config.dns['use-hosts'] = true;") || !strings.Contains(clashOverride, "config.ipv6 = true;\n  config.dns.ipv6 = true;") || !strings.Contains(clashOverride, "'jp-lobby.nikke-kr.com': ['43.174.250.69', '2402:4e00::1']") || !strings.Contains(clashOverride, "'DOMAIN,cloud.nikke-kr.com,DIRECT'") || strings.Contains(clashOverride, "www.youtube.com,DIRECT") {
 		t.Fatalf("invalid clash JS override:\n%s", clashOverride)
+	}
+
+	// IPv4-only snapshot should not force-enable IPv6 in Stash / Clash overrides.
+	v4OnlySnap := SnapshotFromText("43.174.12.42 cloud.nikke-kr.com\n")
+	v4Artifacts, _, _ := BuildModuleArtifacts(v4OnlySnap, ModuleSourceHosts, true)
+	for _, a := range v4Artifacts {
+		if a.ID == "stash" && strings.Contains(a.Content, "ipv6: true") {
+			t.Fatalf("IPv4-only stash override should not force ipv6: true:\n%s", a.Content)
+		}
+		if a.ID == "clash-override" && (strings.Contains(a.Content, "config.ipv6 = true") || strings.Contains(a.Content, "config.dns.ipv6 = true")) {
+			t.Fatalf("IPv4-only clash override should not force ipv6:\n%s", a.Content)
+		}
 	}
 
 	// Egern YAML: dns.hosts and official externally-tagged domain rules.

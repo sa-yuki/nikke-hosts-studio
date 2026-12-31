@@ -123,4 +123,14 @@ test('Android Gradle 与 ProGuard 配置与 dist-mobile 及 R8/16KB 契约保持
     /-keep\s+public\s+class\s+com\.sayuki\.nikkehosts\.EngineBridge/,
     'ProGuard 需保留 EngineBridge 为 public 类，防止 R8 full mode 破坏 WebView 桥调用',
   );
+
+  const vpnService = fs.readFileSync(
+    path.join(rootDir, 'android', 'app', 'src', 'main', 'java', 'com', 'sayuki', 'nikkehosts', 'AccelVpnService.kt'),
+    'utf8',
+  );
+  assert.match(
+    vpnService,
+    /\.allowFamily\(\s*OsConstants\.AF_INET6\s*\)/,
+    'AccelVpnService 需调用 allowFamily(OsConstants.AF_INET6) 放行 IPv6，避免 Android 注入 ::/0 unreachable 阻断 AAAA 解析与 IPv6 建连',
+  );
 });

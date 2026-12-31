@@ -174,10 +174,26 @@ func buildINIModule(desc string, grouped []domainIPs, directDomains []string, in
 	return b.String()
 }
 
+func hasIPv6Hosts(grouped []domainIPs) bool {
+	for _, g := range grouped {
+		for _, ip := range g.ips {
+			if engine.IPVersion(ip) == 6 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func buildStashOverride(desc string, grouped []domainIPs, directDomains []string, includeDirect bool) string {
 	var b strings.Builder
 	b.WriteString("name: " + moduleDisplayName + "\n")
 	b.WriteString("desc: " + desc + "\n")
+	if hasIPv6Hosts(grouped) {
+		b.WriteString("ipv6: true\n")
+		b.WriteString("dns:\n")
+		b.WriteString("  ipv6: true\n")
+	}
 	b.WriteString("hosts:\n")
 	writeYAMLHosts(&b, "  ", grouped)
 	if includeDirect && len(directDomains) > 0 {
@@ -224,6 +240,10 @@ func buildClashOverrideJS(desc string, grouped []domainIPs, directDomains []stri
 	b.WriteString("  if (!config || typeof config !== 'object') config = {};\n")
 	b.WriteString("  if (!config.dns || typeof config.dns !== 'object') config.dns = {};\n")
 	b.WriteString("  config.dns['use-hosts'] = true;\n")
+	if hasIPv6Hosts(grouped) {
+		b.WriteString("  config.ipv6 = true;\n")
+		b.WriteString("  config.dns.ipv6 = true;\n")
+	}
 	b.WriteString("  var extraHosts = {\n")
 	for _, g := range grouped {
 		b.WriteString("    ")

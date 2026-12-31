@@ -17,6 +17,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -112,6 +113,10 @@ class AccelVpnService : VpnService() {
             .addAddress(VPN_ADDRESS, VPN_PREFIX)
             .addDnsServer(DNS_ADDRESS)
             .addRoute(DNS_ADDRESS, 32)
+            // 显式放行 IPv6 地址族走底层物理网络（fallthrough）：
+            // 否则 Android Vpn.java 会因未配置 IPv6 路由而注入 ::/0 RTN_UNREACHABLE，
+            // 导致游戏内 getaddrinfo(AI_ADDRCONFIG) 跳过 AAAA 查询，且所有 IPv6 建连直接 ENETUNREACH。
+            .allowFamily(OsConstants.AF_INET6)
             .setBlocking(true)
         if (usePerApp) {
             try {
