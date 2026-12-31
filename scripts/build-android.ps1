@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------------------
+﻿# ---------------------------------------------------------------------------
 # Build Debug APK for NIKKE Hosts Studio Android shell (WebView + gomobile).
 # Steps: gomobile bind ./mobile -> android\app\libs\nikkeengine.aar -> gradle assembleDebug
 #
@@ -61,8 +61,11 @@ if (-not (Test-Path $gomobile) -or -not (Test-Path $gobind)) {
 Write-Host "==> gomobile bind ./mobile -> android\app\libs\nikkeengine.aar" -ForegroundColor Cyan
 $libs = Join-Path $root "android\app\libs"
 New-Item -ItemType Directory -Force -Path $libs | Out-Null
+$prevCgoLdflags = $env:CGO_LDFLAGS
 Push-Location $root
 try {
+    # 兼容 Android 15+ 16KB 页大小内核设备，显式要求 ELF LOAD 段按 16KB 对齐
+    $env:CGO_LDFLAGS = if ($prevCgoLdflags) { "$prevCgoLdflags -Wl,-z,max-page-size=16384" } else { "-Wl,-z,max-page-size=16384" }
     & $gomobile bind -target=android/arm64 -androidapi 26 -trimpath `
         -javapkg=com.sayuki.nikkehosts `
         -o "android\app\libs\nikkeengine.aar" ./mobile
@@ -70,6 +73,7 @@ try {
         throw "gomobile bind failed. If it asks for golang.org/x/mobile in go.mod, run: go get -tool golang.org/x/mobile/cmd/gobind"
     }
 } finally {
+    $env:CGO_LDFLAGS = $prevCgoLdflags
     Pop-Location
 }
 

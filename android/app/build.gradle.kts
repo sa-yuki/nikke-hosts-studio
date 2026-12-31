@@ -48,32 +48,28 @@ android {
         jvmTarget = "17"
     }
 
+    packaging {
+        jniLibs {
+            // Android 15+ 16KB 页大小设备要求未压缩且按页对齐的 .so 打包方式
+            useLegacyPackaging = false
+        }
+    }
+
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/frontendAssets"))
 }
 
-// 使用 Sync 避免增量构建残留旧哈希 Vite 产物，同时排除桌面端专属的 index.html 与 main-* chunk。
+// 使用 Sync 直接同步 Vite 基于 Rollup 依赖图生成的 frontend/dist-mobile，
+// 避免手写 exclude 黑名单误删移动端静态依赖导致启动白屏。
 val syncFrontendAssets by tasks.registering(Sync::class) {
-    val distDir = rootProject.file("../frontend/dist")
+    val distDir = rootProject.file("../frontend/dist-mobile")
     doFirst {
         if (!distDir.resolve("mobile.html").isFile) {
-            throw GradleException("Missing frontend/dist/mobile.html. Run `npm --prefix frontend run build` first.")
+            throw GradleException("Missing frontend/dist-mobile/mobile.html. Run `npm --prefix frontend run build` first.")
         }
     }
     from(distDir) {
         into("frontend")
-        exclude(
-            ".gitkeep",
-            "index.html",
-            "assets/main-*.js",
-            "assets/main-*.css",
-            "assets/demo-mock-*.js",
-            "assets/vendor-qrcode-*.js",
-            "assets/NetworkWorkspace-*.js",
-            "assets/RulesHostsWorkspace-*.js",
-            "assets/DiagnosticsWorkspace-*.js",
-            "assets/SettingsWorkspace-*.js",
-            "assets/ScanConfigDrawer-*.js",
-        )
+        exclude(".gitkeep")
     }
     into(layout.buildDirectory.dir("generated/frontendAssets"))
 }

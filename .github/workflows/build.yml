@@ -139,9 +139,22 @@ jobs:
           set -euo pipefail
           gomobile init
           mkdir -p android/app/libs
-          gomobile bind -target=android/arm64 -androidapi 26 -trimpath \
-            -javapkg=com.sayuki.nikkehosts \
-            -o android/app/libs/nikkeengine.aar ./mobile
+          # 兼容 Android 15+ 16KB 页大小内核设备，显式要求 ELF LOAD 段按 16KB 对齐
+          CGO_LDFLAGS="${CGO_LDFLAGS:+${CGO_LDFLAGS} }-Wl,-z,max-page-size=16384" \
+            gomobile bind -target=android/arm64 -androidapi 26 -trimpath \
+              -javapkg=com.sayuki.nikkehosts \
+              -o android/app/libs/nikkeengine.aar ./mobile
+          TMP_SO="$(mktemp)"
+          trap 'rm -f "$TMP_SO"' EXIT
+          unzip -p android/app/libs/nikkeengine.aar jni/arm64-v8a/libgojni.so > "$TMP_SO"
+          ALIGN_LINES="$(readelf -l "$TMP_SO" | awk '/LOAD/{print $NF}')"
+          echo "libgojni.so LOAD alignments:"
+          echo "$ALIGN_LINES"
+          echo "$ALIGN_LINES" | grep -qE '^0x(4000|10000)$'
+          if echo "$ALIGN_LINES" | grep -qvE '^0x(4000|10000)$'; then
+            echo "::error::libgojni.so LOAD segments are not 16KB-aligned!"
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

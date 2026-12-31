@@ -10,9 +10,13 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowInsetsController
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -79,6 +83,17 @@ class MainActivity : Activity(), VpnConsentHandler {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.webViewClient = LocalAssetClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.e(
+                        TAG,
+                        "WebView console error (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}): ${consoleMessage.message()}",
+                    )
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+        }
         // 注入对象名必须与 frontend/src/shared/api/bridge.js 里的 window.NikkeNative 一致。
         webView.addJavascriptInterface(bridge, "NikkeNative")
         webView.loadUrl("https://$ASSET_HOST/mobile.html")
@@ -229,20 +244,43 @@ class MainActivity : Activity(), VpnConsentHandler {
      * 本地资源通过虚拟 https 源提供：
      *   - 避免 file:// 下 ES Modules 被 CORS 拦截；
      *   - 禁止特权 WebView（暴露 NikkeNative）发起任何非本地源的外链子资源请求；
-     *   - APK 内的 assets/frontend/ 由 Gradle syncFrontendAssets 从 frontend/dist/ 同步。
+     *   - APK 内的 assets/frontend/ 由 Gradle syncFrontendAssets 从 frontend/dist-mobile/ 同步。
      */
     private inner class LocalAssetClient : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
             val uri = request.url
-            if (uri.scheme != "https" || uri.host != ASSET_HOST) return forbidden()
+            if (uri.scheme != "https" || uri.host != ASSET_HOST) {
+                Log.w(TAG, "Blocked non-local WebView request: $uri")
+                return forbidden()
+            }
             val path = uri.path?.trimStart('/').orEmpty()
-            if (path.isEmpty() || path.contains("..") || path.contains("\\")) return notFound()
+            if (path.isEmpty() || path.contains("..") || path.contains("\\")) {
+                Log.w(TAG, "Rejected invalid local asset path: $uri")
+                return notFound()
+            }
             return try {
                 val stream = assets.open("frontend/$path", AssetManager.ACCESS_STREAMING)
                 WebResourceResponse(mimeOf(path), if (isText(path)) "utf-8" else null, stream)
             } catch (e: IOException) {
+                Log.e(TAG, "Missing local frontend asset: frontend/$path", e)
                 notFound()
             }
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            Log.e(TAG, "WebView HTTP ${errorResponse.statusCode} for ${request.url}")
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            Log.e(TAG, "WebView load error (${error.errorCode}: ${error.description}) for ${request.url}")
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -316,6 +354,7 @@ class MainActivity : Activity(), VpnConsentHandler {
     }
 
     companion object {
+        private const val TAG = "NikkeMainActivity"
         private const val ASSET_HOST = "appassets.androidplatform.net"
         private const val REQ_VPN_CONSENT = 1001
         private const val REQ_POST_NOTIFICATIONS = 1002

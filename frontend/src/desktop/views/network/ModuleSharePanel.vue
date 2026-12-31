@@ -7,7 +7,7 @@ import { copyText } from '@/shared/composables/useClipboard';
 import type { ModuleClientArtifact, ModuleClientID, ModuleShareSource } from '@/shared/types';
 import AppIcon from '@/shared/components/AppIcon.vue';
 import StatusBadge from '@/shared/components/StatusBadge.vue';
-import QrCodeCard from '@/shared/components/QrCodeCard.vue';
+import QrCodeCard from '@/desktop/components/QrCodeCard.vue';
 
 const moduleShare = computed(() => desktopStore.state.desktop?.moduleShare || { running: false, status: 'stopped' });
 const moduleBusy = computed(() => desktopStore.state.moduleBusy || moduleShare.value.status === 'starting');

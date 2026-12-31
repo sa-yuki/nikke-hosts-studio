@@ -42,6 +42,8 @@ frontend/dist/*
 !frontend/dist/.gitkeep
 frontend/dist-desktop/*
 !frontend/dist-desktop/.gitkeep
+frontend/dist-mobile/*
+!frontend/dist-mobile/.gitkeep
 
 # ---- Android 构建产物 ----
 android/.gradle/
