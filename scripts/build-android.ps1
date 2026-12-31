@@ -67,6 +67,7 @@ try {
     # 兼容 Android 15+ 16KB 页大小内核设备，显式要求 ELF LOAD 段按 16KB 对齐
     $env:CGO_LDFLAGS = if ($prevCgoLdflags) { "$prevCgoLdflags -Wl,-z,max-page-size=16384" } else { "-Wl,-z,max-page-size=16384" }
     & $gomobile bind -target=android/arm64 -androidapi 26 -trimpath `
+        '-ldflags=-extldflags=-Wl,-z,max-page-size=16384' `
         -javapkg=com.sayuki.nikkehosts `
         -o "android\app\libs\nikkeengine.aar" ./mobile
     if ($LASTEXITCODE -ne 0) {
