@@ -11,8 +11,8 @@ android {
         applicationId = "com.sayuki.nikkehosts"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 14
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.5.3"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 15
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.5.4"
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
