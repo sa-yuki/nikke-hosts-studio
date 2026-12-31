@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -422,6 +423,66 @@ func TestVersionLowerThan(t *testing.T) {
 	p := "/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack"
 	if pathGameVersion(p) != "154" {
 		t.Errorf("pathGameVersion=%q", pathGameVersion(p))
+	}
+}
+
+func TestStaleBackupStaticDataSkipsWithoutAborting(t *testing.T) {
+	e, _, _ := testEngine(t)
+
+	newLookup := func(official string, logPaths []string, epinelJSON string, pathWorks func(string, string) bool) (*versionLookup, *[]string) {
+		logs := []string{}
+		l := newVersionLookup(e, 2*time.Second)
+		l.logf = func(format string, args ...any) {
+			logs = append(logs, fmt.Sprintf(format, args...))
+		}
+		l.officialOnce.Do(func() { l.officialVal = official })
+		l.logsOnce.Do(func() { l.logPathsVal = logPaths })
+		if epinelJSON != "" {
+			l.configs[EpinelPSGameConfigRaw] = json.RawMessage(epinelJSON)
+		}
+		l.pathWorksFn = pathWorks
+		return l, &logs
+	}
+
+	// 无本地日志时不注入任何内置固定版本的补丁目录。
+	emptyLocal, _ := newLookup("154.8.6", nil, "", nil)
+	if roots := emptyLocal.localPatchRoots(); len(roots) != 0 {
+		t.Fatalf("localPatchRoots without logs should be empty, got %+v", roots)
+	}
+
+	staleCfg := `{"TargetVersion":"154.8.6","ResourceBaseURL":"https://cloud.nikke-kr.com/prdenv/154-b81bacd0d4/{Platform}","StaticDataMpk":{"Url":"https://cloud.nikke-kr.com/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack"}}`
+	probed := false
+	lookup, logs := newLookup("155.6.11", []string{"/prdenv/154-b81bacd0d4/StandaloneWindows64/pck/core/154.8.b19/catalog.ndb"}, staleCfg, func(string, string) bool {
+		probed = true
+		return true
+	})
+
+	path, err := e.findCatalogPath(lookup)
+	if err != nil {
+		t.Fatalf("stale backup should degrade instead of returning error, got: %v", err)
+	}
+	if path != "" {
+		t.Fatalf("stale backup path should be skipped, got %q", path)
+	}
+	if probed {
+		t.Errorf("stale backup path should be skipped before network probe")
+	}
+	joined := strings.Join(*logs, "\n")
+	if !strings.Contains(joined, "154.8.6") || !strings.Contains(joined, "155.6.11") || !strings.Contains(joined, "已跳过") {
+		t.Errorf("expected version-lag skip log, got: %v", *logs)
+	}
+
+	// 同版本的实时 EpinelPS 配置应被接受。
+	freshCfg := `{"TargetVersion":"155.6.11","StaticDataMpk":{"Url":"https://cloud.nikke-kr.com/prdenv/155-abcdef1234/staticdata/data/qa-261231-01/600001/mpk/StaticData.pack"}}`
+	lookupFresh, _ := newLookup("155.6.11", nil, freshCfg, func(p, _ string) bool {
+		return strings.HasPrefix(p, "/prdenv/155-")
+	})
+	got, ver, err := e.fetchLatestCloudPath(lookupFresh)
+	if err != nil {
+		t.Fatalf("fresh backup failed: %v", err)
+	}
+	if got != "/prdenv/155-abcdef1234/staticdata/data/qa-261231-01/600001/mpk/StaticData.pack" || ver != "155.6.11" {
+		t.Fatalf("fresh backup got (%q, %q)", got, ver)
 	}
 }
 

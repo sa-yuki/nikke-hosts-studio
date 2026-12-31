@@ -339,7 +339,6 @@ const (
 	CloudOrigin             = "https://cloud.nikke-kr.com"
 	LauncherVersionURL      = "https://www.jupiterlauncher.com/api/v1/fleet.repo.game.RepoSVC/GetVersion"
 	EpinelPSGameConfigRaw   = "https://raw.githubusercontent.com/EpinelPS/EpinelPS/main/EpinelPS/gameconfig.json"
-	BundledGameVersion      = "154.8.6"
 	CloudFrontDiscoveryTTL  = 300
 	EdgeOneDiscoveryTTL     = 300
 	DefaultSpeedBytesThread = SpeedThreads * SpeedThreadBytes
@@ -353,22 +352,6 @@ var GitHubMirrors = []string{
 	"https://ghproxy.imciel.com/",
 	"https://fastgit.cc/",
 }
-
-var CurrentCloudPaths = []string{
-	"/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack",
-}
-
-const (
-	CurrentChunkBase  = "/prdenv/154-b81bacd0d4/StandaloneWindows64/pck/core/154.8.b19"
-	CurrentPatchRoot  = "/prdenv/154-b81bacd0d4/StandaloneWindows64/pck"
-	CurrentChunkPath  = CurrentChunkBase + "/chunk/e96082245d6be914db81c23967d2fdbf.pak"
-	KnownCatalogPath  = CurrentChunkBase + "/catalog.ndb"
-	KnownCatalogSize  = 27623175
-	KnownCatalogFPPrt = "d4c487b0939572ab78b8b51b891d06dc0b1df7290f565c7ff1e190aedc17b489"
-)
-
-var DefaultCloudPaths = append(append([]string{}, CurrentCloudPaths...),
-	"/prdenv/153-b264a06854/StandaloneWindows64/pck/core/153.6.p12/catalog.ndb")
 
 // DefaultTarget 是体检用的内置默认地址（2026-11-20 验证可用）。
 type DefaultTarget struct {
