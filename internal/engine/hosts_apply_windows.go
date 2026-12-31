@@ -5,6 +5,7 @@ package engine
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -50,9 +51,17 @@ func (e *Engine) runElevated(args []string) (uintptr, error) {
 	return shellExecuteRunAs(exe, strings.Join(quoted, " ")), nil
 }
 
-// flushDNS 刷新 Windows DNS 解析缓存。
+// flushDNS 刷新 Windows DNS 解析缓存（使用绝对系统路径，避免 PATH/当前目录劫持）。
 func flushDNS() {
-	cmd := exec.Command("ipconfig", "/flushdns")
+	ipconfigPath := ""
+	if sysDir, err := windows.GetSystemDirectory(); err == nil && sysDir != "" {
+		ipconfigPath = filepath.Join(sysDir, "ipconfig.exe")
+	} else if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
+		ipconfigPath = filepath.Join(sysRoot, "System32", "ipconfig.exe")
+	} else {
+		ipconfigPath = "ipconfig.exe"
+	}
+	cmd := exec.Command(ipconfigPath, "/flushdns")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = cmd.Run()
 }

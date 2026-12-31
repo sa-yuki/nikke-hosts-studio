@@ -33,6 +33,20 @@ describe('Mobile 4 tabs, subpages, sheets & Android back stack', () => {
     expect(w.text()).not.toMatch(/undefined|NaN|\[object Object\]/);
   });
 
+  it('HomeView warns when Android Private DNS is active', () => {
+    mobileStore.state.mobile = {
+      ...mobileStore.state.mobile!,
+      vpn: {
+        ...mobileStore.state.mobile!.vpn,
+        privateDnsActive: true,
+        privateDnsServer: 'dns.quad9.net',
+      },
+    };
+    const w = mount(HomeView);
+    expect(w.text()).toContain('私人 DNS');
+    expect(w.text()).toContain('dns.quad9.net');
+  });
+
   it('ScanView opens in-place ScanConfigDrawer without jumping to settings subpage', async () => {
     const w = mount(ScanView);
     await w.find('[data-action="open-scan-config"]').trigger('click');

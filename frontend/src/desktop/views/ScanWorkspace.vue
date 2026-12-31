@@ -4,7 +4,8 @@ import { desktopStore } from '../stores/desktopStore';
 import { engineStore } from '@/shared/stores/engineStore';
 import { MODE_LABEL } from '@/shared/constants/domains';
 import { groupScanServers } from '@/shared/selectors/engine';
-import { fmtKbps, latTone, logClass } from '@/shared/utils/format';
+import { fmtKbps, latTone } from '@/shared/utils/format';
+import { copyText } from '@/shared/composables/useClipboard';
 import AppIcon from '@/shared/components/AppIcon.vue';
 import StatusBadge from '@/shared/components/StatusBadge.vue';
 import LogConsole from '@/shared/components/LogConsole.vue';
@@ -184,6 +185,14 @@ function rangeLabel(minMs: number | null, maxMs: number | null): string {
               <div class="flex items-center gap-2">
                 <StatusBadge :tone="activeServer.family === 6 ? 'v6' : 'v4'">IPv{{ activeServer.family }}</StatusBadge>
                 <span class="font-mono text-[14.5px] font-bold" style="color: var(--ui-ink);">{{ activeServer.ip }}</span>
+                <button
+                  type="button"
+                  class="ui-btn ghost sm"
+                  :aria-label="`复制 ${activeServer.ip}`"
+                  @click="copyText(activeServer.ip, `已复制 ${activeServer.ip}`)"
+                >
+                  <AppIcon name="copy" :size="12" /> 复制 IP
+                </button>
                 <StatusBadge tone="ok">推荐节点</StatusBadge>
               </div>
               <div class="text-[12px]" style="color: var(--ui-muted);">
@@ -267,11 +276,11 @@ function rangeLabel(minMs: number | null, maxMs: number | null): string {
 
         <details class="builtin ui-card px-4 py-2.5">
           <summary class="cursor-pointer text-[13px] font-semibold flex items-center gap-2" style="color: var(--ui-ink-2);">
-            <AppIcon name="terminal" :size="14" /> 查看本次检测日志（{{ engineStore.logLines.value.length }} 行）
+            <AppIcon name="terminal" :size="14" /> 查看本次检测日志（{{ engineStore.logEntries.value.length }} 行）
           </summary>
           <div class="builtin-body report-log mt-2.5 max-h-52 overflow-y-auto font-mono text-[12px] leading-relaxed">
-            <div v-for="(line, i) in engineStore.logLines.value" :key="i" class="whitespace-pre-wrap break-all" :class="logClass(line)">
-              {{ line || ' ' }}
+            <div v-for="entry in engineStore.logEntries.value" :key="entry.id" class="whitespace-pre-wrap break-all" :class="entry.cls">
+              {{ entry.text || ' ' }}
             </div>
           </div>
         </details>
@@ -349,7 +358,7 @@ function rangeLabel(minMs: number | null, maxMs: number | null): string {
 
       <LogConsole
         class="flex-1 min-h-0"
-        :lines="engineStore.logLines.value"
+        :entries="engineStore.logEntries.value"
         :seq="engineStore.logSeq.value"
         title="engine · 检测日志"
         body-id="log-body"

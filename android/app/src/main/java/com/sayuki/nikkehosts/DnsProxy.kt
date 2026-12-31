@@ -1,12 +1,17 @@
 package com.sayuki.nikkehosts
 
 import android.util.Log
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
@@ -30,6 +35,7 @@ class DnsProxy(
     private val dnsLog: DnsLog,
     private val upstreamProvider: () -> List<String>,
     private val protectSocket: (DatagramSocket) -> Boolean,
+    private val protectTcpSocket: (Socket) -> Boolean = { true },
 ) {
     private data class CompiledIp(val text: String, val bytes: ByteArray)
 
@@ -49,8 +55,16 @@ class DnsProxy(
 
     private class Question(val name: String, val qtype: Int, val end: Int)
 
+    private class CacheEntry(val payload: ByteArray, val expiresAtMs: Long)
+
     @Volatile
     private var rules: Map<String, CompiledRule> = emptyMap()
+
+    private val cacheLock = Any()
+    private val upstreamCache = object : LinkedHashMap<String, CacheEntry>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
 
     @Volatile
     private var running = true
@@ -59,12 +73,14 @@ class DnsProxy(
     private var readerThread: Thread? = null
 
     private val workers: ExecutorService = ThreadPoolExecutor(
-        CORE_WORKERS,
+        MAX_WORKERS,
         MAX_WORKERS,
         30L,
         TimeUnit.SECONDS,
         ArrayBlockingQueue(MAX_QUEUE),
-    )
+    ).apply {
+        allowCoreThreadTimeOut(true)
+    }
     private val writeLock = Any()
     private val dnsDst: ByteArray = AccelVpnService.DNS_ADDRESS.split('.').map { it.toInt().toByte() }.toByteArray()
 
@@ -100,6 +116,7 @@ class DnsProxy(
             map[r.domain] = CompiledRule(v4, v6, r.ttl)
         }
         rules = map
+        synchronized(cacheLock) { upstreamCache.clear() }
     }
 
     /** 停止代理；中断读线程并关闭流与转发线程池。 */
@@ -108,6 +125,7 @@ class DnsProxy(
         readerThread?.interrupt()
         readerThread = null
         workers.shutdownNow()
+        synchronized(cacheLock) { upstreamCache.clear() }
         try { input.close() } catch (_: Exception) {}
         try { output.close() } catch (_: Exception) {}
     }
@@ -178,10 +196,22 @@ class DnsProxy(
     private fun handleUpstream(req: DnsRequest, q: Question?) {
         val query = req.query
         if (query.size < 12) return
+        val cacheKey = if (q != null && (u16(query, 2) and 0x0100) != 0) "${q.qtype}|${q.name}" else null
+        if (cacheKey != null) {
+            val cached = getCachedResponse(cacheKey, query)
+            if (cached != null) {
+                dnsLog.add(q!!.name, qtypeName(q.qtype), hit = false, ips = emptyList(), source = "cache")
+                sendResponse(req, cached, q.end)
+                return
+            }
+        }
         val upstream = forward(query)
         val response: ByteArray
         if (upstream != null) {
             response = upstream
+            if (cacheKey != null && q != null) {
+                putCachedResponse(cacheKey, upstream, q.end)
+            }
             if (q != null) {
                 dnsLog.add(q.name, qtypeName(q.qtype), hit = false, ips = emptyList(), source = "upstream")
             }
@@ -197,6 +227,78 @@ class DnsProxy(
             )
         }
         sendResponse(req, response, q?.end)
+    }
+
+    private fun getCachedResponse(key: String, query: ByteArray): ByteArray? {
+        val now = System.currentTimeMillis()
+        val payload = synchronized(cacheLock) {
+            val entry = upstreamCache[key] ?: return null
+            if (now >= entry.expiresAtMs) {
+                upstreamCache.remove(key)
+                return null
+            }
+            entry.payload.copyOf()
+        }
+        if (payload.size < 12) return null
+        payload[0] = query[0]
+        payload[1] = query[1]
+        return payload
+    }
+
+    private fun putCachedResponse(key: String, resp: ByteArray, questionEnd: Int) {
+        if (resp.size < 12) return
+        val flags = u16(resp, 2)
+        if ((flags and 0x0200) != 0) return // 不缓存 TC=1 截断响应
+        val rcode = flags and 0x0F
+        if (rcode != RCODE_NOERROR && rcode != RCODE_NXDOMAIN) return
+        val minTtlSec = extractMinTtlSeconds(resp, questionEnd) ?: DEFAULT_CACHE_TTL_SEC
+        val clampedSec = minTtlSec.coerceIn(MIN_CACHE_TTL_SEC, MAX_CACHE_TTL_SEC)
+        val expiresAt = System.currentTimeMillis() + clampedSec * 1000L
+        synchronized(cacheLock) {
+            upstreamCache[key] = CacheEntry(resp.copyOf(), expiresAt)
+        }
+    }
+
+    private fun extractMinTtlSeconds(msg: ByteArray, questionEnd: Int): Int? {
+        if (questionEnd < 12 || questionEnd > msg.size) return null
+        val anCount = u16(msg, 6)
+        val nsCount = u16(msg, 8)
+        val count = if (anCount > 0) anCount else nsCount
+        if (count == 0) return null
+        var off = questionEnd
+        var minTtl: Int? = null
+        for (i in 0 until count) {
+            off = skipDnsName(msg, off) ?: return minTtl
+            if (off + 10 > msg.size) return minTtl
+            val rtype = u16(msg, off)
+            val ttl = ((msg[off + 4].toInt() and 0xFF) shl 24) or
+                ((msg[off + 5].toInt() and 0xFF) shl 16) or
+                ((msg[off + 6].toInt() and 0xFF) shl 8) or
+                (msg[off + 7].toInt() and 0xFF)
+            val rdLen = u16(msg, off + 8)
+            off += 10 + rdLen
+            if (off > msg.size) return minTtl
+            if (rtype != TYPE_OPT && ttl >= 0) {
+                minTtl = if (minTtl == null) ttl else minOf(minTtl, ttl)
+            }
+        }
+        return minTtl
+    }
+
+    private fun skipDnsName(msg: ByteArray, start: Int): Int? {
+        var off = start
+        var steps = 0
+        while (off < msg.size && steps < 128) {
+            val len = msg[off].toInt() and 0xFF
+            if (len == 0) return off + 1
+            if ((len and 0xC0) == 0xC0) {
+                return if (off + 2 <= msg.size) off + 2 else null
+            }
+            if (len > 63 || off + 1 + len > msg.size) return null
+            off += 1 + len
+            steps++
+        }
+        return null
     }
 
     private fun forward(query: ByteArray): ByteArray? {
@@ -218,15 +320,32 @@ class DnsProxy(
                     Log.w(TAG, "VpnService.protect 失败，跳过上游 $server")
                     continue
                 }
-                s.soTimeout = UPSTREAM_TIMEOUT_MS
                 val addr = InetAddress.getByName(server)
                 s.send(DatagramPacket(query, query.size, addr, DNS_PORT))
                 val buf = ByteArray(MAX_UPSTREAM_RESPONSE)
-                val packet = DatagramPacket(buf, buf.size)
-                s.receive(packet)
-                if (packet.length < 12) continue
-                if (buf[0] != query[0] || buf[1] != query[1]) continue // 事务 ID 不一致
-                return buf.copyOfRange(0, packet.length)
+                val deadline = System.currentTimeMillis() + UPSTREAM_TIMEOUT_MS
+                while (running) {
+                    val remaining = (deadline - System.currentTimeMillis()).toInt()
+                    if (remaining <= 0) break
+                    s.soTimeout = remaining
+                    val packet = DatagramPacket(buf, buf.size)
+                    try {
+                        s.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        break
+                    }
+                    if (packet.address != addr || packet.port != DNS_PORT) continue
+                    if (packet.length < 12) continue
+                    if (buf[0] != query[0] || buf[1] != query[1]) continue // 事务 ID 不一致
+                    val resp = buf.copyOfRange(0, packet.length)
+                    val flags = u16(resp, 2)
+                    if ((flags and 0x0200) != 0) {
+                        // 上游 UDP 返回 TC=1（截断），改走 TCP 53 获取完整响应
+                        val tcpResp = forwardTcp(query, addr)
+                        if (tcpResp != null) return tcpResp
+                    }
+                    return resp
+                }
             } catch (e: Exception) {
                 // 当前上游不可用，换下一个
             } finally {
@@ -238,6 +357,36 @@ class DnsProxy(
             }
         }
         return null
+    }
+
+    private fun forwardTcp(query: ByteArray, addr: InetAddress): ByteArray? {
+        var tcp: Socket? = null
+        return try {
+            val s = Socket()
+            tcp = s
+            if (!protectTcpSocket(s)) return null
+            s.soTimeout = UPSTREAM_TIMEOUT_MS
+            s.connect(InetSocketAddress(addr, DNS_PORT), UPSTREAM_TIMEOUT_MS)
+            val dos = DataOutputStream(s.getOutputStream())
+            dos.writeShort(query.size)
+            dos.write(query)
+            dos.flush()
+            val dis = DataInputStream(s.getInputStream())
+            val respLen = dis.readUnsignedShort()
+            if (respLen < 12 || respLen > MAX_UPSTREAM_RESPONSE) return null
+            val out = ByteArray(respLen)
+            dis.readFully(out)
+            if (out[0] != query[0] || out[1] != query[1]) return null
+            out
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                tcp?.close()
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
     }
 
     private fun sendResponse(req: DnsRequest, dnsPayload: ByteArray, questionEnd: Int?) {
@@ -271,7 +420,7 @@ class DnsProxy(
         val ihl = (packet[0].toInt() and 0x0F) * 4
         if (ihl < 20 || len < ihl + 8) return null
         if ((packet[9].toInt() and 0xFF) != 17) return null // 仅 UDP
-        val frag = ((packet[6].toInt() and 0x1F) shl 8) or (packet[7].toInt() and 0xFF)
+        val frag = ((packet[6].toInt() and 0x3F) shl 8) or (packet[7].toInt() and 0xFF)
         if (frag != 0) return null
         val totalLen = u16(packet, 2)
         if (totalLen < ihl + 8 || totalLen > len) return null
@@ -512,7 +661,6 @@ class DnsProxy(
 
     companion object {
         private const val TAG = "DnsProxy"
-        private const val CORE_WORKERS = 4
         private const val MAX_WORKERS = 16
         private const val MAX_QUEUE = 128
         private const val MAX_UPSTREAM_ATTEMPTS = 3
@@ -523,7 +671,13 @@ class DnsProxy(
         private const val DNS_PORT = 53
         private const val TYPE_A = 1
         private const val TYPE_AAAA = 28
+        private const val TYPE_OPT = 41
         private const val RCODE_NOERROR = 0
         private const val RCODE_SERVFAIL = 2
+        private const val RCODE_NXDOMAIN = 3
+        private const val MAX_CACHE_ENTRIES = 512
+        private const val MIN_CACHE_TTL_SEC = 5
+        private const val MAX_CACHE_TTL_SEC = 60
+        private const val DEFAULT_CACHE_TTL_SEC = 30
     }
 }

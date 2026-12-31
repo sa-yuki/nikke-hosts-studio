@@ -1,9 +1,5 @@
 import { pushToast } from './useToast';
 
-interface WailsClipboardRuntime {
-  ClipboardSetText?: (text: string) => Promise<boolean> | boolean;
-}
-
 function copyViaTextarea(text: string): boolean {
   if (typeof document === 'undefined') return false;
   const ta = document.createElement('textarea');
@@ -25,9 +21,7 @@ function copyViaTextarea(text: string): boolean {
 }
 
 export async function copyText(text: string, okMsg = '已复制到剪贴板'): Promise<boolean> {
-  const wailsRt = (typeof window !== 'undefined'
-    ? (window as unknown as { runtime?: WailsClipboardRuntime }).runtime
-    : undefined);
+  const wailsRt = typeof window !== 'undefined' ? window.runtime : undefined;
 
   if (wailsRt && typeof wailsRt.ClipboardSetText === 'function') {
     try {

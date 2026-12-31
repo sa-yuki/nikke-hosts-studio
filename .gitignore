@@ -40,6 +40,8 @@ frontend/coverage/
 frontend/package.json.md5
 frontend/dist/*
 !frontend/dist/.gitkeep
+frontend/dist-desktop/*
+!frontend/dist-desktop/.gitkeep
 
 # ---- Android 构建产物 ----
 android/.gradle/

@@ -295,6 +295,8 @@ func (e *Engine) writeRecommended(results []DomainResult, mode string) bool {
 type prepInfo struct {
 	dns4, dns6, dynV6, dynV4 []string
 	sys4, sys6               []string
+	hosts                    []string
+	hostsLoaded              bool
 }
 
 // scanFamilies 限制准备和检测到本次写入模式使用的地址族。
@@ -451,6 +453,9 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 	}
 	e.emitProgress("scan", "", 0, total, 20, "候选地址就绪，开始逐域名测速与证书校验")
 
+	// 扫描入口一次性解析 hosts，避免每个域名重复读盘。
+	hostsMap := e.hostsIPsMap()
+
 	// ---- 2. 并行检测各域名 ----
 	// 域名之间互不依赖；每个域名的日志先写入独立缓冲，完成后再整块输出，
 	// 既并发执行又保持日志按域名成组可读。
@@ -481,7 +486,10 @@ func (e *Engine) Scan(req ScanRequest) (*ScanResult, error) {
 		e.emitProgress("scan", domain, startIdx, total, startPct, fmt.Sprintf("正在检测 %s", domain))
 		dlog.logf("")
 		dlog.logf("[%d/%d] %s  (%s)", idx+1, total, domain, item.Role)
-		out := e.scanDomain(ctx, item, prep[idx], req, mode, v6OK, &dlog, func(phase, msg string) {
+		p := prep[idx]
+		p.hosts = hostsMap[normDomain(domain)]
+		p.hostsLoaded = true
+		out := e.scanDomain(ctx, item, p, req, mode, v6OK, &dlog, func(phase, msg string) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -569,7 +577,10 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 			systemAll[ip] = true
 		}
 	}
-	hostsIPList := e.hostsIPs(domain)
+	hostsIPList := p.hosts
+	if !p.hostsLoaded {
+		hostsIPList = e.hostsIPs(domain)
+	}
 	hostsSet := map[string]bool{}
 	for _, ip := range hostsIPList {
 		hostsSet[ip] = true
@@ -711,72 +722,87 @@ func (e *Engine) scanDomain(ctx context.Context, item Domain, p prepInfo, req Sc
 	stabMap := map[string]*ProbeStats{}
 	httpMap := map[string]*HTTPProbeResult{}
 	if len(checkIPs) > 0 {
-		certSlice := make([]CertResult, len(checkIPs))
-		parallelForCtx(ctx, len(checkIPs), len(checkIPs), func(i int) {
-			certSlice[i] = e.certCheckContext(ctx, checkIPs[i], domain)
-		})
-		if ctx.Err() != nil {
-			return domainOutcome{err: errScanCancelled}
-		}
-		for i, ip := range checkIPs {
-			certMap[ip] = certSlice[i]
-			latMap[ip] = quick[ip]
-		}
-		okAlive := []string{}
-		for _, ip := range checkIPs {
-			if certMap[ip].OK {
-				okAlive = append(okAlive, ip)
-			}
-		}
-		sort.SliceStable(okAlive, func(i, j int) bool { return *quick[okAlive[i]] < *quick[okAlive[j]] })
-		if isGateway {
-			// 联机网关：对全部证书通过的候选做多次建连稳定性采样（按 IP 缓存、并发合并）。
-			stabs := make([]ProbeStats, len(okAlive))
-			parallelForCtx(ctx, len(okAlive), 4, func(i int) {
-				stabs[i] = e.stabilityCachedContext(ctx, okAlive[i])
+		if isForum && e.httpProbeFn == nil {
+			// 论坛域名单连接同时完成严格 TLS 证书校验与 HTTP 路径探测，省去二次重复握手。
+			certSlice := make([]CertResult, len(checkIPs))
+			httpSlice := make([]*HTTPProbeResult, len(checkIPs))
+			parallelForCtx(ctx, len(checkIPs), len(checkIPs), func(i int) {
+				certSlice[i], httpSlice[i] = e.forumCertAndHTTPProbeContext(ctx, checkIPs[i], domain)
 			})
 			if ctx.Err() != nil {
 				return domainOutcome{err: errScanCancelled}
 			}
-			for i, ip := range okAlive {
-				st := stabs[i]
-				stCopy := st
-				stabMap[ip] = &stCopy
-				if st.Samples > 0 {
-					v := st.MinMS
-					latMap[ip] = &v
+			for i, ip := range checkIPs {
+				certMap[ip] = certSlice[i]
+				latMap[ip] = quick[ip]
+				if httpSlice[i] != nil {
+					httpMap[ip] = httpSlice[i]
 				}
 			}
-		} else if req.Speed && !isForum {
-			fullIPs := okAlive
-			if len(fullIPs) > LatencyTopN {
-				fullIPs = fullIPs[:LatencyTopN]
-			}
-			fullSlice := make([]*int, len(fullIPs))
-			parallelForCtx(ctx, len(fullIPs), len(fullIPs), func(i int) {
-				fullSlice[i] = e.tcpMsCachedContext(ctx, fullIPs[i])
+		} else {
+			certSlice := make([]CertResult, len(checkIPs))
+			parallelForCtx(ctx, len(checkIPs), len(checkIPs), func(i int) {
+				certSlice[i] = e.certCheckContext(ctx, checkIPs[i], domain)
 			})
 			if ctx.Err() != nil {
 				return domainOutcome{err: errScanCancelled}
 			}
-			for i, ip := range fullIPs {
-				latMap[ip] = fullSlice[i]
+			for i, ip := range checkIPs {
+				certMap[ip] = certSlice[i]
+				latMap[ip] = quick[ip]
 			}
-		}
-		if isForum {
-			probes := make([]HTTPProbeResult, len(okAlive))
-			parallelForCtx(ctx, len(okAlive), len(okAlive), func(i int) {
-				if e.httpProbeFn != nil {
+			okAlive := []string{}
+			for _, ip := range checkIPs {
+				if certMap[ip].OK {
+					okAlive = append(okAlive, ip)
+				}
+			}
+			sort.SliceStable(okAlive, func(i, j int) bool { return *quick[okAlive[i]] < *quick[okAlive[j]] })
+			if isGateway {
+				// 联机网关：对全部证书通过的候选做多次建连稳定性采样（按 IP 缓存、并发合并）。
+				stabs := make([]ProbeStats, len(okAlive))
+				parallelForCtx(ctx, len(okAlive), 4, func(i int) {
+					stabs[i] = e.stabilityCachedContext(ctx, okAlive[i])
+				})
+				if ctx.Err() != nil {
+					return domainOutcome{err: errScanCancelled}
+				}
+				for i, ip := range okAlive {
+					st := stabs[i]
+					stCopy := st
+					stabMap[ip] = &stCopy
+					if st.Samples > 0 {
+						v := st.MinMS
+						latMap[ip] = &v
+					}
+				}
+			} else if req.Speed && !isForum {
+				fullIPs := okAlive
+				if len(fullIPs) > LatencyTopN {
+					fullIPs = fullIPs[:LatencyTopN]
+				}
+				fullSlice := make([]*int, len(fullIPs))
+				parallelForCtx(ctx, len(fullIPs), len(fullIPs), func(i int) {
+					fullSlice[i] = e.tcpMsCachedContext(ctx, fullIPs[i])
+				})
+				if ctx.Err() != nil {
+					return domainOutcome{err: errScanCancelled}
+				}
+				for i, ip := range fullIPs {
+					latMap[ip] = fullSlice[i]
+				}
+			}
+			if isForum {
+				probes := make([]HTTPProbeResult, len(okAlive))
+				parallelForCtx(ctx, len(okAlive), len(okAlive), func(i int) {
 					probes[i] = e.httpProbeFn(ctx, okAlive[i], domain)
-				} else {
-					probes[i] = forumHTTPProbeContext(ctx, okAlive[i], domain)
+				})
+				if ctx.Err() != nil {
+					return domainOutcome{err: errScanCancelled}
 				}
-			})
-			if ctx.Err() != nil {
-				return domainOutcome{err: errScanCancelled}
-			}
-			for i, ip := range okAlive {
-				httpMap[ip] = &probes[i]
+				for i, ip := range okAlive {
+					httpMap[ip] = &probes[i]
+				}
 			}
 		}
 	}

@@ -203,6 +203,16 @@ export interface ActionResult {
   log?: string[];
 }
 
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  publishedAt?: string;
+  notes?: string;
+  message: string;
+}
+
 export interface DefaultCheckRow {
   domain: string;
   ip: string;
@@ -265,6 +275,8 @@ export interface NetworkAdapter {
   ip: string;
   name: string;
   private: boolean;
+  virtual?: boolean;
+  hasIpv6Dns?: boolean;
   prefix?: string;
   dns?: string[];
 }
@@ -275,10 +287,36 @@ export interface ShareSnapshot {
   domains: number;
 }
 
+export interface ShareOptions {
+  source?: ModuleShareSource;
+  includeVirtual?: boolean;
+}
+
+export interface ShareRequest {
+  adapterId?: string;
+  previewId: string;
+  source?: ModuleShareSource;
+  customUpstream?: string[];
+  includeVirtual?: boolean;
+}
+
 export interface SharePreview {
+  source?: ModuleShareSource;
   snapshot: ShareSnapshot;
   previous?: ShareSnapshot;
   adapters?: NetworkAdapter[];
+  hasRecommended?: boolean;
+}
+
+export interface SharingTestResult {
+  ok: boolean;
+  domain: string;
+  udpMs: number;
+  tcpMs: number;
+  answers: string[];
+  upstreamOk: boolean;
+  upstreamMs: number;
+  message: string;
 }
 
 export interface ShareClient {
@@ -292,19 +330,39 @@ export interface ShareClient {
   failed: number;
 }
 
+export interface DNSHitRecord {
+  at: number;
+  clientIp: string;
+  domain: string;
+  qtype: string;
+  answers: string[];
+  kind: 'address' | 'empty' | string;
+}
+
 export interface SharingState {
   running: boolean;
   status: string;
   message?: string;
+  source?: ModuleShareSource;
   sourceError?: string;
   sourceChanged?: boolean;
   adapter?: NetworkAdapter;
+  upstream?: string[];
+  customUpstream?: string[];
   snapshot?: ShareSnapshot;
   addressAnswers?: number;
   emptyAnswers?: number;
   forwarded?: number;
+  cacheHits?: number;
   failed?: number;
+  failedUpstream?: number;
+  failedOverload?: number;
+  failedReflected?: number;
+  refusedSubnet?: number;
+  lastRefusedIp?: string;
+  lastRefusedAt?: number;
   clients?: ShareClient[];
+  recentHits?: DNSHitRecord[];
   startedAt?: number;
 }
 
@@ -405,6 +463,9 @@ export interface MobileVpnState {
   targetPackage?: string | null;
   startedAt?: string | null;
   message?: string;
+  privateDnsActive?: boolean;
+  privateDnsServer?: string | null;
+  ignoringBatteryOptimizations?: boolean;
 }
 
 export interface DnsLogEntry {

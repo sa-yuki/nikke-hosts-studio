@@ -39,13 +39,15 @@ type MonitorState struct {
 	Rates         []Rate    `json:"rates"`
 }
 type Adapter struct {
-	ID      string   `json:"id"`
-	Index   int      `json:"index"`
-	Name    string   `json:"name"`
-	IP      string   `json:"ip"`
-	Prefix  string   `json:"prefix"`
-	Private bool     `json:"private"`
-	DNS     []string `json:"dns"`
+	ID         string   `json:"id"`
+	Index      int      `json:"index"`
+	Name       string   `json:"name"`
+	IP         string   `json:"ip"`
+	Prefix     string   `json:"prefix"`
+	Private    bool     `json:"private"`
+	Virtual    bool     `json:"virtual,omitempty"`
+	HasIPv6DNS bool     `json:"hasIpv6Dns,omitempty"`
+	DNS        []string `json:"dns"`
 }
 type Snapshot struct {
 	ID      string         `json:"id"`
@@ -62,29 +64,67 @@ type ClientStats struct {
 	Forwarded      uint64 `json:"forwarded"`
 	Failed         uint64 `json:"failed"`
 }
+type DNSHitRecord struct {
+	At       int64    `json:"at"`
+	ClientIP string   `json:"clientIp"`
+	Domain   string   `json:"domain"`
+	QType    string   `json:"qtype"`
+	Answers  []string `json:"answers"`
+	Kind     string   `json:"kind"`
+}
 type SharingState struct {
-	Running        bool          `json:"running"`
-	Status         string        `json:"status"`
-	Message        string        `json:"message"`
-	Adapter        Adapter       `json:"adapter"`
-	Snapshot       Snapshot      `json:"snapshot"`
-	StartedAt      int64         `json:"startedAt"`
-	AddressAnswers uint64        `json:"addressAnswers"`
-	EmptyAnswers   uint64        `json:"emptyAnswers"`
-	Forwarded      uint64        `json:"forwarded"`
-	Failed         uint64        `json:"failed"`
-	Clients        []ClientStats `json:"clients"`
-	SourceChanged  bool          `json:"sourceChanged"`
-	SourceError    string        `json:"sourceError,omitempty"`
+	Running         bool           `json:"running"`
+	Status          string         `json:"status"`
+	Message         string         `json:"message"`
+	Source          string         `json:"source"`
+	Adapter         Adapter        `json:"adapter"`
+	Upstream        []string       `json:"upstream"`
+	CustomUpstream  []string       `json:"customUpstream,omitempty"`
+	Snapshot        Snapshot       `json:"snapshot"`
+	StartedAt       int64          `json:"startedAt"`
+	AddressAnswers  uint64         `json:"addressAnswers"`
+	EmptyAnswers    uint64         `json:"emptyAnswers"`
+	Forwarded       uint64         `json:"forwarded"`
+	CacheHits       uint64         `json:"cacheHits"`
+	Failed          uint64         `json:"failed"`
+	FailedUpstream  uint64         `json:"failedUpstream"`
+	FailedOverload  uint64         `json:"failedOverload"`
+	FailedReflected uint64         `json:"failedReflected"`
+	RefusedSubnet   uint64         `json:"refusedSubnet"`
+	LastRefusedIP   string         `json:"lastRefusedIp,omitempty"`
+	LastRefusedAt   int64          `json:"lastRefusedAt,omitempty"`
+	Clients         []ClientStats  `json:"clients"`
+	RecentHits      []DNSHitRecord `json:"recentHits"`
+	SourceChanged   bool           `json:"sourceChanged"`
+	SourceError     string         `json:"sourceError,omitempty"`
+}
+type ShareOptions struct {
+	Source         string `json:"source,omitempty"`
+	IncludeVirtual bool   `json:"includeVirtual,omitempty"`
 }
 type ShareRequest struct {
-	AdapterID string `json:"adapterId"`
-	PreviewID string `json:"previewId"`
+	AdapterID      string   `json:"adapterId,omitempty"`
+	PreviewID      string   `json:"previewId"`
+	Source         string   `json:"source,omitempty"`
+	CustomUpstream []string `json:"customUpstream,omitempty"`
+	IncludeVirtual bool     `json:"includeVirtual,omitempty"`
 }
 type Preview struct {
-	Snapshot Snapshot  `json:"snapshot"`
-	Previous Snapshot  `json:"previous"`
-	Adapters []Adapter `json:"adapters"`
+	Source         string    `json:"source"`
+	Snapshot       Snapshot  `json:"snapshot"`
+	Previous       Snapshot  `json:"previous"`
+	Adapters       []Adapter `json:"adapters"`
+	HasRecommended bool      `json:"hasRecommended"`
+}
+type SharingTestResult struct {
+	OK         bool     `json:"ok"`
+	Domain     string   `json:"domain"`
+	UDPMS      int64    `json:"udpMs"`
+	TCPMS      int64    `json:"tcpMs"`
+	Answers    []string `json:"answers"`
+	UpstreamOK bool     `json:"upstreamOk"`
+	UpstreamMS int64    `json:"upstreamMs"`
+	Message    string   `json:"message"`
 }
 const (
 	ModuleSourceHosts       = "hosts"

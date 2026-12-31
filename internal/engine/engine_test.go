@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -507,6 +508,9 @@ func TestBuiltinDNSServers(t *testing.T) {
 		if IPVersion(s) != 4 {
 			t.Errorf("IPv4DNSServers 条目 %q 不是合法 IPv4", s)
 		}
+		if s == "94.140.14.14" || s == "94.140.15.15" {
+			t.Errorf("AdGuard 去广告过滤地址 %q 会误屏蔽账号统计依赖，应使用无过滤地址", s)
+		}
 	}
 	for _, s := range IPv6DNSServers {
 		if IPVersion(s) != 6 {
@@ -514,6 +518,9 @@ func TestBuiltinDNSServers(t *testing.T) {
 		}
 		if s == "2a00:1098:2b::1" || s == "2a00:1098:2c::1" {
 			t.Errorf("NAT64/DNS64 服务器 %q 不应作为公共递归 DNS 使用", s)
+		}
+		if s == "2a10:50c0::ad1:ff" || s == "2a10:50c0::ad2:ff" {
+			t.Errorf("AdGuard 去广告过滤 IPv6 地址 %q 会误屏蔽账号统计依赖，应使用无过滤地址", s)
 		}
 	}
 	for _, s := range EdgeOneDNSServers {
@@ -1317,6 +1324,196 @@ func TestDNSServerFailThresholdAndSemaphore(t *testing.T) {
 		t.Fatal("acquireDNSSem should return false when ctx is cancelled")
 	}
 	<-e.dnsSem
+}
+
+func TestStabilityCachedContextLeaderCancelPermitsWaiterRetry(t *testing.T) {
+	e, _, _ := testEngine(t)
+	ip := "203.0.113.21"
+	started := make(chan struct{}, 1)
+	var calls int
+	var mu sync.Mutex
+	e.stabProbeFn = func(ctx context.Context, targetIP string) (ProbeStats, bool) {
+		mu.Lock()
+		calls++
+		callNo := calls
+		mu.Unlock()
+		if callNo == 1 {
+			started <- struct{}{}
+			<-ctx.Done()
+			return ProbeStats{}, false
+		}
+		return calcProbeStats([]int{25, 28, 30}, 0), true
+	}
+
+	leaderCtx, leaderCancel := context.WithCancel(context.Background())
+	leaderDone := make(chan ProbeStats, 1)
+	go func() {
+		leaderDone <- e.stabilityCachedContext(leaderCtx, ip)
+	}()
+	<-started
+
+	waiterDone := make(chan ProbeStats, 1)
+	go func() {
+		waiterDone <- e.stabilityCachedContext(context.Background(), ip)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	leaderCancel()
+
+	if got := <-leaderDone; got.Samples != 0 {
+		t.Fatalf("cancelled leader got %+v, want zero", got)
+	}
+	got := <-waiterDone
+	if got.Samples != 3 || got.MinMS != 25 {
+		t.Fatalf("live waiter after leader cancel got %+v, want 3 samples / min 25ms", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("stabProbeFn calls = %d, want 2", calls)
+	}
+}
+
+func TestValidateBackupPathAndChildFailureLogging(t *testing.T) {
+	e, paths, _ := testEngine(t)
+	if err := os.WriteFile(paths.Hosts, []byte("127.0.0.1 localhost\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(paths.Base, "evil.bak")
+	if err := os.WriteFile(outside, []byte("1.2.3.4 hijacked.example\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]string{"restore": outside})
+	if err := os.WriteFile(paths.RestoreFile, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := e.logSize()
+	if !e.RunChildMode([]string{"--restore", paths.RestoreFile}) {
+		t.Fatal("RunChildMode should handle --restore")
+	}
+	if _, err := os.Stat(paths.RestoreFile); !os.IsNotExist(err) {
+		t.Fatal("RunChildMode should remove temporary restore payload")
+	}
+	hostsRaw, err := os.ReadFile(paths.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(hostsRaw), "hijacked.example") {
+		t.Fatal("hosts must not be overwritten by backup outside BackupDir")
+	}
+	appended := e.readAppendedApplyLog(prev)
+	if msg, failed := applyLogHasError(appended); !failed {
+		t.Fatalf("expected error in appended apply log, got %v (msg=%q)", appended, msg)
+	}
+}
+
+func TestApplyHostsAbortsWhenBackupFails(t *testing.T) {
+	e, paths, _ := testEngine(t)
+	orig := "127.0.0.1 localhost\r\n"
+	if err := os.WriteFile(paths.Hosts, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 将 BackupDir 占位成普通文件，模拟备份目录不可创建/不可写。
+	if err := os.WriteFile(paths.BackupDir, []byte("blocker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok := e.applyHostsResult([][2]string{{"nikke-jp.com", "43.132.85.192"}})
+	if ok {
+		t.Fatalf("applyHostsResult should fail when backup fails, msgs=%v", msgs)
+	}
+	if _, failed := applyLogHasError(msgs); !failed {
+		t.Fatalf("expected failure marker in msgs, got %v", msgs)
+	}
+	got, err := os.ReadFile(paths.Hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != orig {
+		t.Fatalf("hosts was modified despite backup failure: %q", string(got))
+	}
+}
+
+func TestWaitForLogContextCancel(t *testing.T) {
+	e, _, _ := testEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(40*time.Millisecond, cancel)
+	start := time.Now()
+	got, cancelled := e.waitForLogContext(ctx, 0, 5*time.Second)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("waitForLogContext took %v after cancel, want <= 500ms", elapsed)
+	}
+	if got || !cancelled {
+		t.Fatalf("waitForLogContext = (%v, %v), want (false, true)", got, cancelled)
+	}
+}
+
+func TestTruncateUTF8AndBackupLogRotation(t *testing.T) {
+	if got := truncate("中文错误信息截断测试", 4); got != "中文错误" {
+		t.Fatalf("truncate UTF-8 = %q, want %q", got, "中文错误")
+	}
+
+	e, paths, _ := testEngine(t)
+	if err := os.MkdirAll(paths.BackupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxHostsBackups+5; i++ {
+		name := filepath.Join(paths.BackupDir, "hosts-20261231-100000-"+string(rune('a'+i/26))+string(rune('a'+i%26))+".bak")
+		if err := os.WriteFile(name, []byte("127.0.0.1 localhost\r\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.pruneOldBackups()
+	if got := len(e.Backups()); got != maxHostsBackups {
+		t.Fatalf("Backups() count after prune = %d, want %d", got, maxHostsBackups)
+	}
+
+	big := strings.Repeat("log line content for rotation check\n", 9000) // > 256 KB
+	if err := os.WriteFile(paths.ApplyLog, []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.trimApplyLogIfNeeded()
+	trimmed, err := os.ReadFile(paths.ApplyLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(string(trimmed), "\n"), "\n")
+	if len(lines) != keepApplyLogLines {
+		t.Fatalf("trimmed apply-log lines = %d, want %d", len(lines), keepApplyLogLines)
+	}
+}
+
+func TestCompareSemverAndCheckUpdateFromURL(t *testing.T) {
+	if compareSemver("1.5.0", "1.4.2") <= 0 {
+		t.Fatal("1.5.0 should be newer than 1.4.2")
+	}
+	if compareSemver("1.4.2", "1.4.2") != 0 {
+		t.Fatal("1.4.2 should equal 1.4.2")
+	}
+	if compareSemver("1.5.0-rc1", "1.5.0") >= 0 {
+		t.Fatal("prerelease should be older than final release")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tag_name":"v1.5.0","html_url":"https://github.com/sa-yuki/nikke-hosts-studio/releases/tag/v1.5.0","published_at":"2026-12-31T00:00:00Z","body":"优化扫描与安卓体验"}`))
+	}))
+	defer srv.Close()
+
+	info, err := checkUpdateFromURL(context.Background(), srv.URL, "1.4.2")
+	if err != nil {
+		t.Fatalf("checkUpdateFromURL failed: %v", err)
+	}
+	if !info.HasUpdate || info.Latest != "1.5.0" || info.Current != "1.4.2" {
+		t.Fatalf("unexpected update info: %+v", info)
+	}
+
+	same, err := checkUpdateFromURL(context.Background(), srv.URL, "1.5.0")
+	if err != nil {
+		t.Fatalf("checkUpdateFromURL same version failed: %v", err)
+	}
+	if same.HasUpdate {
+		t.Fatalf("expected HasUpdate=false for same version, got %+v", same)
+	}
 }
 
 var _ = errors.New

@@ -160,18 +160,37 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Assemble Android debug APK
-        run: gradle -p android assembleDebug --no-daemon
-
-      - name: Prepare APK artifact
+      - name: Assemble Android APK (signed Release when keystore configured, else Debug)
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            export APP_VERSION_NAME="$TAG_VER"
+          fi
           mkdir -p dist/android
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
-            dist/android/nikke-hosts-studio-android-arm64-debug.apk
-          cd dist/android
-          sha256sum nikke-hosts-studio-android-arm64-debug.apk > SHA256SUMS-android.txt
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/android-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            gradle -p android assembleRelease --no-daemon
+            cp android/app/build/outputs/apk/release/app-release.apk \
+              dist/android/nikke-hosts-studio-android-arm64.apk
+            rm -f "$KEYSTORE_FILE"
+            cd dist/android
+            sha256sum nikke-hosts-studio-android-arm64.apk > SHA256SUMS-android.txt
+          else
+            gradle -p android assembleDebug --no-daemon
+            cp android/app/build/outputs/apk/debug/app-debug.apk \
+              dist/android/nikke-hosts-studio-android-arm64-debug.apk
+            cd dist/android
+            sha256sum nikke-hosts-studio-android-arm64-debug.apk > SHA256SUMS-android.txt
+          fi
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
@@ -207,7 +226,7 @@ jobs:
             release/nikke-hosts-studio.exe
             release/nikke-hosts-studio.zip
             release/SHA256SUMS.txt
-            android-dist/nikke-hosts-studio-android-arm64-debug.apk
+            android-dist/*.apk
             android-dist/SHA256SUMS-android.txt
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

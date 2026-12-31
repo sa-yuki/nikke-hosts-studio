@@ -3,6 +3,10 @@ package com.sayuki.nikkehosts
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,7 +58,7 @@ class MobileLocalApi(
         val root = JSONObject()
         root.put("vpn", vpnJson())
         root.put("rules", rulesJson())
-        root.put("historyCount", store.history().size)
+        root.put("historyCount", store.historyCount())
         root.put("dnsLog", dnsLogArray(STATE_DNS_LOG_LIMIT))
         root.put("applyLogTail", JSONArray(store.tailLog(STATE_APPLY_LOG_LIMIT)))
         root.put("paths", JSONObject().put("base", filesDir.absolutePath))
@@ -63,6 +67,8 @@ class MobileLocalApi(
 
     private fun vpnJson(): JSONObject {
         val st = vpn?.state() ?: UNAVAILABLE_VPN
+        val (privateDnsActive, privateDnsServer) = detectPrivateDns()
+        val ignoringBattery = isIgnoringBatteryOptimizations()
         return JSONObject().apply {
             put("running", st.running)
             put("available", st.available)
@@ -71,6 +77,39 @@ class MobileLocalApi(
             put("fullDevice", st.fullDevice)
             put("startedAt", st.startedAt ?: JSONObject.NULL)
             put("message", st.message)
+            put("privateDnsActive", privateDnsActive)
+            if (!privateDnsServer.isNullOrBlank()) put("privateDnsServer", privateDnsServer)
+            put("ignoringBatteryOptimizations", ignoringBattery)
+        }
+    }
+
+    private fun detectPrivateDns(): Pair<Boolean, String?> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false to null
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false to null
+            val nets = cm.allNetworks
+            for (net in nets) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                val lp = cm.getLinkProperties(net) ?: continue
+                if (lp.isPrivateDnsActive) {
+                    return true to lp.privateDnsServerName
+                }
+            }
+            false to null
+        } catch (_: Exception) {
+            false to null
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            true
         }
     }
 
@@ -116,6 +155,12 @@ class MobileLocalApi(
     private fun startAccel(reqJson: String): String {
         val ctrl = vpn ?: throw LocalApiException("VPN 加速服务尚未接入")
         val parsed = store.parsePayload(reqJson)
+        // 先完成系统 VPN 授权再落盘规则和快照，避免用户点取消时产生脏规则与重复历史。
+        try {
+            ctrl.ensureConsent()
+        } catch (e: Exception) {
+            throw LocalApiException("启动加速失败：${e.message ?: e}")
+        }
         val saved = store.save(parsed.rules, parsed.mode)
         val st = try {
             ctrl.start()

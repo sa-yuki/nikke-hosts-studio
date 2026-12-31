@@ -11,6 +11,7 @@ import type {
   ModuleShareSource,
   ProcessInfo,
   SharePreview,
+  SharingTestResult,
 } from '@/shared/types';
 import { api, isMobile } from '@/shared/api';
 import { CORE_DOMAINS } from '@/shared/constants/domains';
@@ -34,6 +35,7 @@ export type DesktopModalState =
   | { type: 'monitorProcess'; processes: ProcessInfo[] }
   | { type: 'sharingPreview'; preview: SharePreview; running: boolean }
   | { type: 'stopSharing' }
+  | { type: 'confirmCloseApp' }
   | { type: 'moduleSharePreview'; preview: ModuleSharePreview; running: boolean };
 
 const MODULE_CLIENT_KEY = 'nikke.moduleClientId';
@@ -95,6 +97,11 @@ export function createDesktopStore() {
     monitorStopping: false,
     sharingBusy: false,
     sharingStopping: false,
+    sharingSource: 'hosts' as ModuleShareSource,
+    sharingIncludeVirtual: false,
+    sharingCustomUpstream: '',
+    sharingTestBusy: false,
+    sharingTestResult: null as SharingTestResult | null,
     moduleBusy: false,
     moduleStopping: false,
     monitorHistory: [] as Array<{ at: number; bps: number }>,
@@ -337,10 +344,13 @@ export function createDesktopStore() {
   }
 
   // ---- Desktop background services (Real-time Monitor & LAN Sharing) ----
+  let desktopRefreshSeq = 0;
   async function refreshDesktop() {
     if (isMobile || !api.getDesktopState) return;
+    const seq = ++desktopRefreshSeq;
     try {
       const desktop = await api.getDesktopState();
+      if (seq !== desktopRefreshSeq) return;
       state.desktop = desktop;
       state.desktopError = '';
       const m = desktop.monitor;
@@ -350,6 +360,7 @@ export function createDesktopStore() {
         state.monitorHistory = [...state.monitorHistory.slice(-59), { at: m.sampledAt, bps }];
       }
     } catch (e) {
+      if (seq !== desktopRefreshSeq) return;
       state.desktopError = e instanceof Error ? e.message : String(e);
       if (state.desktop?.monitor) {
         state.desktop = {
@@ -373,17 +384,25 @@ export function createDesktopStore() {
   function startDesktopPolling(): () => void {
     if (isMobile) return () => {};
     let pending = false;
+    let slowTick = 0;
     const tick = async () => {
       if (pending) return;
       pending = true;
       try { await refreshDesktop(); } finally { pending = false; }
     };
-    const shouldPoll = () =>
-      state.page === 'network' || state.page === 'hosts' || monitorRunning.value || sharingRunning.value || moduleRunning.value;
+    const needsFastPoll = () => state.page === 'network' || monitorRunning.value;
+    const needsSlowPoll = () => sharingRunning.value || moduleRunning.value;
+    const shouldPoll = () => needsFastPoll() || needsSlowPoll();
     tick();
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (shouldPoll()) tick();
+      if (needsFastPoll()) {
+        slowTick = 0;
+        tick();
+      } else if (needsSlowPoll()) {
+        slowTick = (slowTick + 1) % 3;
+        if (slowTick === 0) tick();
+      }
     }, 1000);
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden && shouldPoll()) tick();
@@ -444,11 +463,23 @@ export function createDesktopStore() {
     }
   }
 
-  async function openSharingPreview() {
+  async function openSharingPreview(opts?: { source?: ModuleShareSource; includeVirtual?: boolean }) {
     if (!api.previewSharing || state.sharingBusy) return;
+    if (opts?.source) state.sharingSource = opts.source;
+    else if (sharingRunning.value && state.desktop?.sharing?.source) {
+      state.sharingSource = state.desktop.sharing.source;
+    }
+    if (opts?.includeVirtual !== undefined) state.sharingIncludeVirtual = opts.includeVirtual;
+    if (sharingRunning.value && state.desktop?.sharing?.customUpstream && opts === undefined) {
+      state.sharingCustomUpstream = state.desktop.sharing.customUpstream.join(', ');
+    }
     state.sharingBusy = true;
     try {
-      const preview = await api.previewSharing();
+      const preview = await api.previewSharing({
+        source: state.sharingSource,
+        includeVirtual: state.sharingIncludeVirtual,
+      });
+      if (preview.source) state.sharingSource = preview.source;
       state.modal = { type: 'sharingPreview', preview, running: sharingRunning.value };
     } catch (e) {
       pushToast(e instanceof Error ? e.message : String(e), 'error');
@@ -457,22 +488,68 @@ export function createDesktopStore() {
     }
   }
 
-  async function confirmSharing(adapterId: string, previewId: string, running: boolean) {
+  function parseUpstreamInput(raw: string): string[] {
+    return raw
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  async function confirmSharing(
+    adapterId: string,
+    previewId: string,
+    running: boolean,
+    opts?: { source?: ModuleShareSource; customUpstreamText?: string; includeVirtual?: boolean },
+  ) {
     if (state.sharingBusy) return;
     state.sharingBusy = true;
+    const source = opts?.source || state.sharingSource || 'hosts';
+    const includeVirtual = opts?.includeVirtual ?? state.sharingIncludeVirtual;
+    const customUpstreamText = opts?.customUpstreamText ?? state.sharingCustomUpstream;
+    state.sharingCustomUpstream = customUpstreamText;
+    const customUpstream = parseUpstreamInput(customUpstreamText);
     closeModal();
+    state.sharingTestResult = null;
     try {
       if (running) {
-        await api.updateSharing?.(previewId);
+        await api.updateSharing?.({
+          previewId,
+          source,
+          customUpstream,
+          includeVirtual,
+        });
         pushToast('已确认规则更新', 'ok');
       } else {
-        await api.startSharing?.({ adapterId, previewId });
+        await api.startSharing?.({
+          adapterId,
+          previewId,
+          source,
+          customUpstream,
+          includeVirtual,
+        });
         pushToast('局域网 DNS 已开启，请按指引设置手机', 'ok');
       }
     } catch (e) {
       pushToast(e instanceof Error ? e.message : String(e), 'error', 6500);
     } finally {
       state.sharingBusy = false;
+      await refreshDesktop();
+    }
+  }
+
+  async function runSharingSelfTest() {
+    if (!api.testSharing || state.sharingTestBusy) return;
+    state.sharingTestBusy = true;
+    try {
+      const res = await api.testSharing();
+      state.sharingTestResult = res;
+      pushToast(res.message || (res.ok ? '连通性自测通过' : '连通性自测未通过'), res.ok ? 'ok' : 'warn', 5000);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      state.sharingTestResult = null;
+      pushToast('连通性自测失败：' + msg, 'error');
+    } finally {
+      state.sharingTestBusy = false;
       await refreshDesktop();
     }
   }
@@ -490,6 +567,7 @@ export function createDesktopStore() {
   async function confirmStopSharing() {
     if (!api.stopSharing || state.sharingStopping) return;
     state.sharingStopping = true;
+    state.sharingTestResult = null;
     closeModal();
     try {
       await api.stopSharing();
@@ -500,6 +578,31 @@ export function createDesktopStore() {
     } finally {
       state.sharingStopping = false;
     }
+  }
+
+  function requestCloseApp() {
+    const s = state.desktop?.sharing;
+    if (s?.running || s?.status === 'starting') {
+      state.modal = { type: 'confirmCloseApp' };
+      return;
+    }
+    const rt = typeof window !== 'undefined' ? window.runtime : null;
+    rt?.Quit?.();
+  }
+
+  async function confirmForceQuit() {
+    closeModal();
+    try {
+      if (sharingRunning.value && api.stopSharing) {
+        await api.stopSharing();
+      }
+    } catch { /* ignore and proceed to quit */ }
+    if (api.forceQuit) {
+      await api.forceQuit();
+      return;
+    }
+    const rt = typeof window !== 'undefined' ? window.runtime : null;
+    rt?.Quit?.();
   }
 
   let modulePreviewSeq = 0;
@@ -530,16 +633,19 @@ export function createDesktopStore() {
 
   async function openModuleSharePreview() {
     if (!api.previewModuleShare || state.moduleBusy) return;
+    const seq = ++modulePreviewSeq;
     state.moduleBusy = true;
     try {
       const preview = await api.previewModuleShare({
         source: state.moduleSource,
         includeDirectRules: state.moduleIncludeDirect,
       });
+      if (seq !== modulePreviewSeq) return;
       state.modulePreview = preview;
       state.modulePreviewError = '';
       state.modal = { type: 'moduleSharePreview', preview, running: moduleRunning.value };
     } catch (e) {
+      if (seq !== modulePreviewSeq) return;
       pushToast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       state.moduleBusy = false;
@@ -669,8 +775,11 @@ export function createDesktopStore() {
     stopMonitor,
     openSharingPreview,
     confirmSharing,
+    runSharingSelfTest,
     requestStopSharing,
     confirmStopSharing,
+    requestCloseApp,
+    confirmForceQuit,
     loadModulePreview,
     openModuleSharePreview,
     confirmModuleShare,

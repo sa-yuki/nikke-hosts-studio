@@ -131,6 +131,45 @@ type versionLookup struct {
 	logPathsVal  []string
 	mu           sync.Mutex
 	configs      map[string]json.RawMessage
+	cloudClient  *http.Client
+	cloudClientIP string
+}
+
+// sharedCloudClient 复用指向最快 cloud 候选 IP 的 HTTP/2 客户端，避免清单探测阶段反复做 TLS 握手。
+func (l *versionLookup) sharedCloudClient(timeout time.Duration) *http.Client {
+	if len(l.cloudIPs) == 0 {
+		return nil
+	}
+	ip := l.cloudIPs[0]
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cloudClient != nil && l.cloudClientIP == ip {
+		return l.cloudClient
+	}
+	if l.cloudClient != nil {
+		l.cloudClient.CloseIdleConnections()
+	}
+	if timeout <= 0 {
+		timeout = l.timeout
+	}
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	l.cloudClient = cloudHTTPClient("cloud.nikke-kr.com", ip, timeout)
+	l.cloudClientIP = ip
+	return l.cloudClient
+}
+
+// close 释放复用的 HTTP 连接池。
+func (l *versionLookup) close() {
+	l.mu.Lock()
+	c := l.cloudClient
+	l.cloudClient = nil
+	l.cloudClientIP = ""
+	l.mu.Unlock()
+	if c != nil {
+		c.CloseIdleConnections()
+	}
 }
 
 // context 返回查询使用的上下文；零值或未设置时退回 Background。
@@ -375,7 +414,7 @@ func httpGetBytesContext(ctx context.Context, url string, headers map[string]str
 	return httpGetBytesWithClientContext(ctx, client, url, headers, limit)
 }
 
-// cloudGet 请求 cloud.nikke-kr.com 上的 URL；有候选地址时优先走最快的地址，失败再回退到系统解析。
+// cloudGet 请求 cloud.nikke-kr.com 上的 URL；有候选地址时优先走最快的地址（复用 HTTP/2 连接），失败再回退到系统解析。
 func (l *versionLookup) cloudGet(url string, headers map[string]string, timeout time.Duration, limit int64) ([]byte, error) {
 	ctx := l.context()
 	if ctx.Err() != nil {
@@ -384,9 +423,14 @@ func (l *versionLookup) cloudGet(url string, headers map[string]string, timeout 
 	if len(l.cloudIPs) == 0 || !strings.HasPrefix(url, CloudOrigin+"/") {
 		return httpGetBytesContext(ctx, url, headers, timeout, limit)
 	}
-	client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], timeout)
-	body, err := httpGetBytesWithClientContext(ctx, client, url, headers, limit)
-	client.CloseIdleConnections()
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	client := l.sharedCloudClient(timeout)
+	body, err := httpGetBytesWithClientContext(reqCtx, client, url, headers, limit)
 	if err == nil {
 		return body, nil
 	}
@@ -750,9 +794,14 @@ func (l *versionLookup) catalogHeader(url string) ([]byte, uint64, bool) {
 		return nil, 0, false
 	}
 	if len(l.cloudIPs) > 0 && strings.HasPrefix(url, CloudOrigin+"/") {
-		client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], l.timeout)
-		header, total, ok := catalogHeaderWithClient(ctx, client, url)
-		client.CloseIdleConnections()
+		reqCtx := ctx
+		var cancel context.CancelFunc
+		if l.timeout > 0 {
+			reqCtx, cancel = context.WithTimeout(ctx, l.timeout)
+			defer cancel()
+		}
+		client := l.sharedCloudClient(l.timeout)
+		header, total, ok := catalogHeaderWithClient(reqCtx, client, url)
 		if ok {
 			return header, total, true
 		}
@@ -1054,10 +1103,14 @@ func (e *Engine) findCatalogPath(lookup *versionLookup) (string, error) {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if n <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= n {
 		return s
 	}
-	return s[:n]
+	return string(runes[:n])
 }
 
 // findCurrentChunkPath 优先验证日志完整地址，可读取 ranges 时交叉核对哈希。
@@ -1120,7 +1173,7 @@ func verifyOnlineChunkWithClient(ctx context.Context, client *http.Client, url s
 	return err == nil && len(body) == 1024
 }
 
-// verifyOnlineChunk 验证线上补包分片存在且足够大（支持精确 Range）；有候选地址时优先用最快地址。
+// verifyOnlineChunk 验证线上补包分片存在且足够大（支持精确 Range）；有候选地址时优先用最快地址并复用 HTTP/2 连接。
 func (l *versionLookup) verifyOnlineChunk(path string, timeout time.Duration) bool {
 	ctx := l.context()
 	if ctx.Err() != nil {
@@ -1128,10 +1181,14 @@ func (l *versionLookup) verifyOnlineChunk(path string, timeout time.Duration) bo
 	}
 	url := CloudOrigin + path
 	if len(l.cloudIPs) > 0 {
-		client := cloudHTTPClient("cloud.nikke-kr.com", l.cloudIPs[0], timeout)
-		ok := verifyOnlineChunkWithClient(ctx, client, url)
-		client.CloseIdleConnections()
-		if ok {
+		reqCtx := ctx
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			reqCtx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		client := l.sharedCloudClient(timeout)
+		if verifyOnlineChunkWithClient(reqCtx, client, url) {
 			return true
 		}
 		if ctx.Err() != nil {
@@ -1334,6 +1391,7 @@ func (e *Engine) pickSpeedTargetContext(ctx context.Context, cloudIPs []string, 
 	// 3 秒容易在跨境链路上偶发超时，导致直接掉到 StaticData 备用样本。
 	lookup := newVersionLookup(e, 8*time.Second)
 	lookup.ctx = ctx
+	defer lookup.close()
 	if logf != nil {
 		lookup.logf = logf
 	}

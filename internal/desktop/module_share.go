@@ -694,9 +694,10 @@ func (s *moduleHTTPService) start(port int) error {
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      5 * time.Second,
-		IdleTimeout:       10 * time.Second,
+		IdleTimeout:       5 * time.Second,
 		MaxHeaderBytes:    4096,
 	}
+	s.server.SetKeepAlivesEnabled(false)
 	go func() {
 		err := s.server.Serve(s.listener)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -716,6 +717,10 @@ func (s *moduleHTTPService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	addr, err2 := netip.ParseAddr(host)
 	if err != nil || err2 != nil || !s.prefixValid || !s.adapterPrefix.Contains(addr.Unmap()) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !s.allowedRequestHost(r.Host) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -739,10 +744,12 @@ func (s *moduleHTTPService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
 
 	if target == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(bundle.landingHTML)
@@ -765,6 +772,24 @@ func (s *moduleHTTPService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(file.content)
 		s.recordDownload(addr.Unmap().String(), file.formatLabel)
 	}
+}
+
+func (s *moduleHTTPService) allowedRequestHost(rawHost string) bool {
+	if s.port <= 0 {
+		return true
+	}
+	trimmed := strings.TrimSpace(rawHost)
+	if trimmed == "" {
+		return false
+	}
+	expectedWithPort := net.JoinHostPort(s.adapter.IP, strconv.Itoa(s.port))
+	if strings.EqualFold(trimmed, expectedWithPort) {
+		return true
+	}
+	if strings.EqualFold(trimmed, s.adapter.IP) {
+		return true
+	}
+	return false
 }
 
 func (s *moduleHTTPService) recordDownload(clientIP, formatLabel string) {

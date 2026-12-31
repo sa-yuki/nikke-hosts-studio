@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, nextTick, watch, ref } from 'vue';
+import { onUnmounted, nextTick, watch, ref } from 'vue';
 import AppIcon, { type IconName } from './AppIcon.vue';
 import { syncScrollAffordances } from '../composables/useScrollAffordance';
 
@@ -19,20 +19,50 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ close: [] }>();
 const rootEl = ref<HTMLElement | null>(null);
+const sheetEl = ref<HTMLElement | null>(null);
+const titleId = `sheet-title-${Math.random().toString(36).slice(2, 9)}`;
+let listenerAttached = false;
+let prevFocus: HTMLElement | null = null;
 
 function onKeydown(e: KeyboardEvent) {
   if (props.open && e.key === 'Escape') emit('close');
 }
 
-watch(() => props.open, async (val) => {
-  if (val) {
-    await nextTick();
-    syncScrollAffordances(rootEl.value);
-  }
-});
+function attachListener() {
+  if (listenerAttached || typeof window === 'undefined') return;
+  window.addEventListener('keydown', onKeydown);
+  listenerAttached = true;
+}
 
-onMounted(() => window.addEventListener('keydown', onKeydown));
-onUnmounted(() => window.removeEventListener('keydown', onKeydown));
+function detachListener() {
+  if (!listenerAttached || typeof window === 'undefined') return;
+  window.removeEventListener('keydown', onKeydown);
+  listenerAttached = false;
+}
+
+watch(
+  () => props.open,
+  async (val) => {
+    if (val) {
+      prevFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+      attachListener();
+      await nextTick();
+      syncScrollAffordances(rootEl.value);
+      sheetEl.value?.focus({ preventScroll: true });
+    } else {
+      detachListener();
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      }
+      prevFocus = null;
+    }
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => detachListener());
 
 const toneStyles: Record<string, { bg: string; fg: string }> = {
   sky: { bg: 'var(--ui-sky-bg)', fg: 'var(--ui-sky-ink)' },
@@ -53,9 +83,12 @@ const toneStyles: Record<string, { bg: string; fg: string }> = {
       @click.self="emit('close')"
     >
       <section
+        ref="sheetEl"
         role="dialog"
         aria-modal="true"
-        class="w-full max-w-[540px] flex flex-col rounded-t-3xl border-t overflow-hidden"
+        :aria-labelledby="titleId"
+        tabindex="-1"
+        class="w-full max-w-[540px] flex flex-col rounded-t-3xl border-t overflow-hidden outline-none"
         :class="tall ? 'ui-sheet-tall' : 'ui-sheet-auto'"
         style="background: var(--ui-surface); border-color: var(--ui-border-strong); box-shadow: var(--ui-shadow-pop); padding-bottom: env(safe-area-inset-bottom, 0px);"
       >
@@ -70,7 +103,7 @@ const toneStyles: Record<string, { bg: string; fg: string }> = {
             <AppIcon :name="icon" :size="18" />
           </span>
           <div class="min-w-0 flex-1">
-            <h2 class="m-0 text-[15.5px] font-bold leading-snug" style="color: var(--ui-ink);">{{ title }}</h2>
+            <h2 :id="titleId" class="m-0 text-[15.5px] font-bold leading-snug" style="color: var(--ui-ink);">{{ title }}</h2>
             <p v-if="sub" class="m-0 mt-0.5 text-[12px]" style="color: var(--ui-muted);">{{ sub }}</p>
           </div>
           <button

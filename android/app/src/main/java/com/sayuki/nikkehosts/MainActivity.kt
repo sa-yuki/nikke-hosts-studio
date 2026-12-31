@@ -12,8 +12,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsetsController
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedCallback
@@ -74,6 +76,7 @@ class MainActivity : Activity(), VpnConsentHandler {
             allowContentAccess = false
             builtInZoomControls = false
             displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.webViewClient = LocalAssetClient()
         // 注入对象名必须与 frontend/src/shared/api/bridge.js 里的 window.NikkeNative 一致。
@@ -127,6 +130,25 @@ class MainActivity : Activity(), VpnConsentHandler {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         handleBackNavigation()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) webView.onResume()
+    }
+
+    override fun onPause() {
+        if (::webView.isInitialized) webView.onPause()
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::webView.isInitialized) {
+            val isDark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            applySystemBars(isDark)
+        }
     }
 
     override fun onDestroy() {
@@ -224,7 +246,23 @@ class MainActivity : Activity(), VpnConsentHandler {
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            return request.url.scheme != "https" || request.url.host != ASSET_HOST
+            val uri = request.url
+            if (uri.scheme == "https" && uri.host == ASSET_HOST) return false
+            if (request.isForMainFrame && (uri.scheme == "https" || uri.scheme == "http")) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: Exception) {
+                    // 无可用浏览器时安全忽略
+                }
+            }
+            return true
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (!isFinishing && !isDestroyed) {
+                recreate()
+            }
+            return true
         }
     }
 
@@ -259,9 +297,13 @@ class MainActivity : Activity(), VpnConsentHandler {
         "json" -> "application/json"
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
         "svg" -> "image/svg+xml"
         "ico" -> "image/x-icon"
         "woff2" -> "font/woff2"
+        "ttf" -> "font/ttf"
+        "otf" -> "font/otf"
+        "wasm" -> "application/wasm"
         "txt" -> "text/plain"
         else -> "application/octet-stream"
     }

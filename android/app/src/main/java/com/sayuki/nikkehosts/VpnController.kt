@@ -21,6 +21,9 @@ data class VpnState(
  *   - StopAccel 幂等返回「加速未运行」。
  */
 interface VpnController {
+    /** 预先请求系统 VPN 授权；未授权或用户取消时抛异常。默认空实现以兼容测试桩。 */
+    fun ensureConsent() {}
+
     /** 写入规则后启动 VPN 并返回状态。 */
     fun start(): VpnState
 

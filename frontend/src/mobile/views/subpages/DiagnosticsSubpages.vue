@@ -61,7 +61,7 @@ async function handleSaveSpeed() {
           <option v-for="d in domains" :key="d.domain" :value="d.domain">{{ d.domain }} · {{ d.role }}</option>
         </select>
         <input v-model="seedIp" class="ui-input font-mono w-full" placeholder="240e:... / 2408:..." autocomplete="off" spellcheck="false" />
-        <button type="button" class="ui-btn brand block" :disabled="engineStore.state.seed.busy" @click="engineStore.addSeed(seedDomain, seedIp)">
+        <button type="button" class="ui-btn brand block" :disabled="engineStore.state.seed.busy" @click="engineStore.addSeed(seedDomain, seedIp).then((r) => { if (r?.usable) seedIp = ''; })">
           <span v-if="engineStore.state.seed.busy" class="ui-spinner" />
           <AppIcon v-else name="plus" :size="15" /> {{ engineStore.state.seed.busy ? '测试中…' : '测试并添加' }}
         </button>

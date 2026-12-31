@@ -5,7 +5,7 @@ import { engineStore } from '@/shared/stores/engineStore';
 import { MODE_DESC, MODE_LABEL, MODE_SHORT } from '@/shared/constants/domains';
 import { groupByIP } from '@/shared/selectors/engine';
 import { dnsStats, entriesForAccel, rulesCompare } from '@/shared/selectors/mobile';
-import { famOf, logClass } from '@/shared/utils/format';
+import { famOf } from '@/shared/utils/format';
 import { copyText } from '@/shared/composables/useClipboard';
 import type { IPMode } from '@/shared/types';
 import BottomSheet from '@/shared/components/BottomSheet.vue';
@@ -45,9 +45,10 @@ const candidateRes = computed(() => {
 });
 
 const dnsLogStats = computed(() => dnsStats(mobileStore.state.dnsLogFull || []));
+const reversedDnsLog = computed(() => (mobileStore.state.dnsLogFull ? [...mobileStore.state.dnsLogFull].reverse() : []));
 const applyLogLines = computed(() => mobile.value?.applyLogTail || []);
 const isDefaultsLogSheet = computed(() => sheet.value?.type === 'scanlog' && sheet.value.source === 'defaults');
-const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.defaultsLogLines.value : engineStore.logLines.value));
+const activeLogEntries = computed(() => (isDefaultsLogSheet.value ? engineStore.defaultsLogEntries.value : engineStore.logEntries.value));
 </script>
 
 <template>
@@ -160,6 +161,9 @@ const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.de
       <div v-for="g in accelGroups.slice(0, 10)" :key="g.ip" class="px-3 py-2 text-[12px]">
         <div class="flex items-center gap-1.5"><StatusBadge :tone="g.family === 6 ? 'v6' : 'v4'">v{{ g.family }}</StatusBadge><b class="font-mono">{{ g.ip }}</b></div>
         <div class="mt-0.5 text-[11px] break-all" style="color: var(--ui-muted);">{{ g.domains.join('、') }}</div>
+      </div>
+      <div v-if="accelGroups.length > 10" class="px-3 py-2 text-[11.5px]" style="color: var(--ui-muted);">
+        … 以及另外 {{ accelGroups.length - 10 }} 个服务器
       </div>
     </div>
     <div class="ui-banner info text-[12px]">
@@ -282,7 +286,7 @@ const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.de
     </div>
     <div v-else class="divide-y" style="border-color: var(--ui-border);">
       <div
-        v-for="(row, i) in [...mobileStore.state.dnsLogFull].reverse()"
+        v-for="(row, i) in reversedDnsLog"
         :key="`${row.at}-${row.domain}-${i}`"
         class="py-2 flex items-start justify-between gap-2 text-[12px]"
       >
@@ -311,19 +315,19 @@ const activeLogLines = computed(() => (isDefaultsLogSheet.value ? engineStore.de
     icon="terminal"
     tone="sky"
     :title="isDefaultsLogSheet ? '体检日志' : '检测日志'"
-    :sub="`${activeLogLines.length} 行 · 实时`"
+    :sub="`${activeLogEntries.length} 行 · 实时`"
     tall
     @close="mobileStore.closeSheet()"
   >
     <div class="m-log-body rounded-xl p-3 font-mono text-[11.5px] leading-relaxed min-h-[200px]" style="background: var(--ui-console-bg); color: var(--ui-console-text); border: 1px solid var(--ui-console-border);">
-      <template v-if="activeLogLines.length">
-        <div v-for="(l, i) in activeLogLines" :key="i" class="whitespace-pre-wrap break-all" :class="logClass(l)">{{ l || ' ' }}</div>
+      <template v-if="activeLogEntries.length">
+        <div v-for="entry in activeLogEntries" :key="entry.id" class="whitespace-pre-wrap break-all" :class="entry.cls">{{ entry.text || ' ' }}</div>
       </template>
       <div v-else class="text-center py-8" style="color: var(--ui-console-muted);">{{ isDefaultsLogSheet ? '本次体检还没有日志输出' : '本次检测还没有日志输出' }}</div>
     </div>
     <template #footer>
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="ui-btn secondary" :disabled="!activeLogLines.length" @click="copyText(activeLogLines.join('\n'), '日志已复制')">
+        <button type="button" class="ui-btn secondary" :disabled="!activeLogEntries.length" @click="copyText(activeLogEntries.map((e) => e.text).join('\n'), '日志已复制')">
           <AppIcon name="copy" :size="14" /> 复制全部
         </button>
         <button type="button" class="ui-btn ghost" @click="mobileStore.closeSheet()">关闭</button>

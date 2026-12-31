@@ -84,7 +84,6 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = ctx
 	defer done()
 
 	targets := e.loadDefaultTargets()
@@ -113,12 +112,17 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	if hasDownload {
 		e.logf("")
 		cached := e.readSpeedCache()
-		if cached != "" && e.pathWorks(cached, "") {
+		if cached != "" && e.pathWorksIPsContext(ctx, cached, "", nil) {
 			speedPath = cached
 			e.logf("  下载域名会用缓存路径测速：%s", truncate(cached, 60))
-		} else {
+		} else if ctx.Err() == nil {
 			e.logf("  没有可用的资源路径，下载域名只测延迟（不影响其它结论）")
 		}
+	}
+	if ctx.Err() != nil {
+		e.logf("已取消体检")
+		e.emitProgress("cancelled", "", 0, len(targets), 0, "已取消")
+		return nil, errors.New("已取消体检")
 	}
 
 	mode := e.LoadIPMode()
@@ -140,10 +144,16 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 	e.logf("%-28s %-22s %6s %7s %7s %12s", "域名", "IP", "来源", "延迟", "证书", "下载速度")
 
 	rows := make([]DefaultCheckRow, len(targets))
-	parallelFor(len(targets), 4, func(i int) {
+	parallelForCtx(ctx, len(targets), 8, func(i int) {
+		if ctx.Err() != nil {
+			return
+		}
 		t := targets[i]
 		row := DefaultCheckRow{Domain: t.Domain, IP: t.IP, Family: IPVersion(t.IP), Source: t.Source}
-		ms := tcpMs(t.IP, DefaultPort, LatencyRounds, LatencyWarmup, LatencyTimeoutMS*time.Millisecond)
+		ms := tcpMsContext(ctx, t.IP, DefaultPort, LatencyRounds, LatencyWarmup, LatencyTimeoutMS*time.Millisecond)
+		if ctx.Err() != nil {
+			return
+		}
 		if ms == nil {
 			row.Cert = "不通"
 			row.CertState = "dead"
@@ -151,7 +161,10 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 			return
 		}
 		row.MS = ms
-		chain, note := strictTLSCheck(t.IP, t.Domain, 6*time.Second)
+		chain, note := strictTLSCheckContext(ctx, t.IP, t.Domain, 6*time.Second)
+		if ctx.Err() != nil {
+			return
+		}
 		switch chain {
 		case CertOK:
 			row.Cert, row.CertState = "OK", "ok"
@@ -169,11 +182,15 @@ func (e *Engine) CheckDefaults() (*DefaultCheckResult, error) {
 			}
 		}
 		if isDownloadDomain(t.Domain) && row.Cert == "OK" && speedPath != "" {
-			row.Kbps = downloadOnce(t.IP, t.Domain, speedPath, SpeedBytes)
+			row.Kbps = downloadOnceContext(ctx, t.IP, t.Domain, speedPath, SpeedBytes)
 		}
 		rows[i] = row
-		_ = i
 	})
+	if ctx.Err() != nil {
+		e.logf("已取消体检")
+		e.emitProgress("cancelled", "", 0, len(targets), 0, "已取消")
+		return nil, errors.New("已取消体检")
+	}
 
 	res := &DefaultCheckResult{Rows: rows, Missing: []Entry{}, SpeedPath: speedPath}
 	for i, row := range rows {

@@ -468,6 +468,13 @@ func (e *Engine) dnsLookupAllContext(ctx context.Context, domain string, qtype u
 			return
 		}
 		defer e.releaseDNSSem()
+		// 拿到信号量后复查 dnsDead，避免并发域名队列已将死服务器拉黑后仍白等 1 秒超时。
+		e.cache.mu.Lock()
+		dead := e.cache.dnsDead[live[i]]
+		e.cache.mu.Unlock()
+		if dead {
+			return
+		}
 		ips, ok := dnsQueryContext(ctx, live[i], domain, qtype, 0)
 		results[i] = res{live[i], ips, ok}
 	})
@@ -635,15 +642,18 @@ func (e *Engine) resolveIPsContext(ctx context.Context, domain string, family in
 	return res
 }
 
-// probeIPv6Egress 实际探测本机是否有可用的 IPv6 出口（并行探测，最长约 1 秒）。
+// probeIPv6Egress 实际探测本机是否有可用的 IPv6 出口（并行探测，任一连通立即取消其余探测）。
 func (e *Engine) probeIPv6Egress() bool {
 	if e.ipv6Fn != nil {
 		return e.ipv6Fn()
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	results := make(chan bool, len(IPv6EgressProbes))
 	for _, ip := range IPv6EgressProbes {
 		go func(ip string) {
-			conn, err := net.DialTimeout("tcp6", net.JoinHostPort(ip, "443"), time.Second)
+			d := net.Dialer{Timeout: time.Second}
+			conn, err := d.DialContext(ctx, "tcp6", net.JoinHostPort(ip, "443"))
 			if err == nil {
 				_ = conn.Close()
 				results <- true
@@ -654,6 +664,7 @@ func (e *Engine) probeIPv6Egress() bool {
 	}
 	for range IPv6EgressProbes {
 		if <-results {
+			cancel()
 			return true
 		}
 	}

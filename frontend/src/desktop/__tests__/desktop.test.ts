@@ -196,4 +196,48 @@ describe('Desktop 5 workspaces', () => {
     expect(settings.text()).toContain('cloud 测速路径');
     expect(settings.text()).toContain('环境与本地文件');
   });
+
+  it('LanDnsSharePanel renders diagnostics, recent hits, IPv6/subnet warnings and close guard', async () => {
+    desktopStore.state.networkTab = 'sharing';
+    desktopStore.state.sharingMode = 'dns';
+    desktopStore.state.modal = null;
+    desktopStore.state.desktop = {
+      monitor: { running: false, status: 'stopped', rates: [] },
+      sharing: {
+        running: true,
+        status: 'running',
+        source: 'recommended',
+        adapter: { id: 'lan', ip: '10.111.222.10', name: 'WLAN', private: true, hasIpv6Dns: true, dns: ['10.111.222.1'] },
+        upstream: ['223.5.5.5', '119.29.29.29'],
+        snapshot: { id: 'abcdef1234567890', entries: [{ domain: 'cloud.nikke-kr.com', ip: '43.174.12.42', family: 4 }], domains: 1 },
+        addressAnswers: 5,
+        emptyAnswers: 1,
+        forwarded: 10,
+        cacheHits: 4,
+        failed: 2,
+        failedUpstream: 1,
+        failedOverload: 1,
+        refusedSubnet: 3,
+        lastRefusedIp: '10.111.222.50',
+        clients: [],
+        recentHits: [
+          { at: Date.now(), clientIp: '10.111.222.25', domain: 'cloud.nikke-kr.com', qtype: 'A', answers: ['43.174.12.42'], kind: 'address' },
+        ],
+      },
+    };
+    const w = mount(NetworkWorkspace);
+    const text = w.text();
+    expect(text).toContain('最近推荐清单');
+    expect(text).toContain('223.5.5.5 · 119.29.29.29');
+    expect(text).toContain('缓存命中 4');
+    expect(text).toContain('上游 1 · 过载 1');
+    expect(text).toContain('10.111.222.50');
+    expect(text).toContain('IPv6 DNS');
+    expect(text).toContain('连通性自测');
+    expect(text).toContain('最近命中记录');
+    expect(text).toContain('cloud.nikke-kr.com');
+
+    desktopStore.requestCloseApp();
+    expect(desktopStore.state.modal).toEqual({ type: 'confirmCloseApp' });
+  });
 });

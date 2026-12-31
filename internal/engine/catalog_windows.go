@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -61,13 +62,15 @@ func gameInstallDir() string {
 }
 
 // findAssetURL 从日志里找当前正在使用的最大资源文件，返回 (size, host, path, ok)。
+// 单文件最多读取 30 MB 尾部内容，避免异常膨胀的 Unity 日志触发 OOM。
 func findAssetURL() (int64, string, string, bool) {
+	const maxLogBytes = 30 * 1024 * 1024
 	logdir := niikeLogDir()
 	var bestSize int64
 	var bestHost, bestPath string
 	found := false
 	for _, name := range []string{"Player.log", "Player-prev.log"} {
-		raw, err := os.ReadFile(filepath.Join(logdir, name))
+		raw, err := readFileTailCapped(filepath.Join(logdir, name), maxLogBytes)
 		if err != nil {
 			continue
 		}
@@ -87,6 +90,28 @@ func findAssetURL() (int64, string, string, bool) {
 		}
 	}
 	return bestSize, bestHost, bestPath, found
+}
+
+func readFileTailCapped(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	if size <= 0 {
+		return nil, nil
+	}
+	if size > maxBytes {
+		if _, err := f.Seek(size-maxBytes, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	return io.ReadAll(io.LimitReader(f, maxBytes))
 }
 
 // localChunkHashes 读取本地补包临时文件，按修改时间倒序返回分片哈希。

@@ -74,13 +74,13 @@ func TestStaleSharingPreviewDoesNotPublish(t *testing.T) {
 	defer c.Close()
 	os.WriteFile(hosts, []byte("43.174.12.43 nikke-jp.com"), 0600)
 	err := c.StartSharing(ShareRequest{PreviewID: old.ID})
-	if err == nil || !strings.Contains(err.Error(), "hosts 已改变") {
+	if err == nil || !strings.Contains(err.Error(), "已改变") {
 		t.Fatalf("stale preview %v", err)
 	}
 	if c.State().Sharing.Running {
 		t.Fatal("published stale mapping")
 	}
-	if err = c.UpdateSharing(old.ID); err == nil {
+	if err = c.UpdateSharing(ShareRequest{PreviewID: old.ID}); err == nil {
 		t.Fatal("stale reload accepted")
 	}
 	c.sharing = SharingState{Running: true, Status: "running", Snapshot: old}
@@ -178,5 +178,50 @@ func TestFilterUpstreamDNSAndVerifyLiveAdapter(t *testing.T) {
 	}
 	if err := verifyLiveAdapter(Adapter{Index: 999999, IP: "192.0.2.1", Prefix: "192.0.2.0/24"}); err == nil {
 		t.Fatal("verifyLiveAdapter should fail for missing adapter index")
+	}
+}
+
+func TestCustomUpstreamParsingAndRecommendedSharingSource(t *testing.T) {
+	parsed, err := parseCustomUpstreamDNS([]string{"2400:3200::1, 223.5.5.5; 119.29.29.29 223.5.5.5"}, "192.168.1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(parsed, ",") != "223.5.5.5,119.29.29.29,2400:3200::1" {
+		t.Fatalf("unexpected parsed custom upstream: %v", parsed)
+	}
+	for _, bad := range []string{"127.0.0.1", "192.168.1.10", "fe80::1", "not-an-ip"} {
+		if _, err := parseCustomUpstreamDNS([]string{bad}, "192.168.1.10"); err == nil {
+			t.Fatalf("expected invalid custom upstream %q to fail", bad)
+		}
+	}
+	if !hasUsableIPv6DNS([]string{"192.168.1.1", "fe80::1"}) {
+		t.Fatal("expected link-local IPv6 DNS to trigger hasUsableIPv6DNS warning")
+	}
+	if hasUsableIPv6DNS([]string{"192.168.1.1", "fec0:0:0:ffff::1"}) {
+		t.Fatal("deprecated fec0 site-local IPv6 DNS should not be flagged as usable")
+	}
+
+	dir := t.TempDir()
+	hosts := filepath.Join(dir, "hosts")
+	rec := filepath.Join(dir, "hosts-recommended.txt")
+	_ = os.WriteFile(hosts, []byte("43.174.12.42 nikke-jp.com\n"), 0600)
+	_ = os.WriteFile(rec, []byte("43.132.85.192 cloud.nikke-kr.com\n"), 0600)
+	c := New(hosts, rec)
+	defer c.Close()
+
+	prev, err := c.PreviewSharing(ShareOptions{Source: ModuleSourceRecommended})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev.Source != ModuleSourceRecommended || !prev.HasRecommended || prev.Snapshot.Domains != 1 {
+		t.Fatalf("unexpected recommended sharing preview: %#v", prev)
+	}
+	c.sharing = SharingState{Running: true, Status: "running", Source: ModuleSourceRecommended, Snapshot: prev.Snapshot}
+	if !c.IsSharingRunning() {
+		t.Fatal("expected IsSharingRunning=true")
+	}
+	_ = os.WriteFile(rec, []byte("43.174.250.69 cloud.nikke-kr.com\n"), 0600)
+	if !c.State().Sharing.SourceChanged {
+		t.Fatal("expected SourceChanged=true when recommended file changed")
 	}
 }

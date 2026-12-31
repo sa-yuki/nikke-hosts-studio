@@ -4,13 +4,33 @@ import { engineStore } from '@/shared/stores/engineStore';
 import { useThemeStore } from '@/shared/stores/themeStore';
 import { api } from '@/shared/api';
 import { copyText } from '@/shared/composables/useClipboard';
-import type { ThemeMode } from '@/shared/types';
+import { pushToast } from '@/shared/composables/useToast';
+import type { ThemeMode, UpdateInfo } from '@/shared/types';
 import AppIcon, { type IconName } from '@/shared/components/AppIcon.vue';
 import StatusBadge from '@/shared/components/StatusBadge.vue';
 
 const { pref, setTheme } = useThemeStore();
 const st = computed(() => engineStore.state.st);
 const speedInput = ref('');
+const updateBusy = ref(false);
+const updateInfo = ref<UpdateInfo | null>(null);
+const updateError = ref('');
+
+async function handleCheckUpdate() {
+  if (updateBusy.value || !api.checkUpdate) return;
+  updateBusy.value = true;
+  updateError.value = '';
+  try {
+    updateInfo.value = await api.checkUpdate();
+    pushToast(updateInfo.value.message, updateInfo.value.hasUpdate ? 'info' : 'ok');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    updateError.value = msg;
+    pushToast(msg, 'warn');
+  } finally {
+    updateBusy.value = false;
+  }
+}
 
 const paths = computed(() => {
   const p = st.value?.paths;
@@ -135,6 +155,11 @@ async function handleSaveSpeed() {
           <b class="text-[14px]">环境与本地文件</b>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="ui-btn secondary sm" :disabled="updateBusy" data-action="check-update" @click="handleCheckUpdate">
+            <span v-if="updateBusy" class="ui-spinner" />
+            <AppIcon v-else name="refresh" :size="13" />
+            {{ updateBusy ? '检查中…' : '检查更新' }}
+          </button>
           <button type="button" class="ui-btn secondary sm" @click="api.openDataDir?.()">
             <AppIcon name="folder" :size="14" /> 打开数据目录
           </button>
@@ -145,6 +170,22 @@ async function handleSaveSpeed() {
             <AppIcon name="sparkles" :size="13" /> 设计来源
           </button>
         </div>
+      </div>
+
+      <div v-if="updateInfo" class="ui-banner items-center justify-between gap-2 text-[12.5px]" :class="updateInfo.hasUpdate ? 'info' : 'ok'">
+        <span><b>{{ updateInfo.message }}</b></span>
+        <button
+          v-if="updateInfo.hasUpdate && updateInfo.releaseUrl"
+          type="button"
+          class="ui-btn secondary sm shrink-0"
+          @click="copyText(updateInfo.releaseUrl, '新版本下载页链接已复制')"
+        >
+          <AppIcon name="copy" :size="12" /> 复制下载页链接
+        </button>
+      </div>
+      <div v-else-if="updateError" class="ui-banner warn text-[12.5px]">
+        <AppIcon name="alert" :size="15" />
+        <span>{{ updateError }}</span>
       </div>
 
       <p class="m-0 text-[12.5px]" style="color: var(--ui-muted);">

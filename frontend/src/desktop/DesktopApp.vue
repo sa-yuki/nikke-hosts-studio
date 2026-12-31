@@ -1,23 +1,25 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import { initTheme } from '@/shared/stores/themeStore';
 import { engineStore } from '@/shared/stores/engineStore';
-import { isDemo } from '@/shared/api';
+import { isDemo, onEvent } from '@/shared/api';
 import { bindScrollAffordances, syncScrollAffordances } from '@/shared/composables/useScrollAffordance';
 import { desktopStore } from './stores/desktopStore';
 import Titlebar from './shell/Titlebar.vue';
 import Sidebar from './shell/Sidebar.vue';
 import Topbar from './shell/Topbar.vue';
 import ScanWorkspace from './views/ScanWorkspace.vue';
-import ScanConfigDrawer from './views/ScanConfigDrawer.vue';
-import RulesHostsWorkspace from './views/RulesHostsWorkspace.vue';
-import NetworkWorkspace from './views/NetworkWorkspace.vue';
-import DiagnosticsWorkspace from './views/DiagnosticsWorkspace.vue';
-import SettingsWorkspace from './views/SettingsWorkspace.vue';
 import DesktopModals from './modals/DesktopModals.vue';
 import ToastContainer from '@/shared/components/ToastContainer.vue';
 
+const ScanConfigDrawer = defineAsyncComponent(() => import('./views/ScanConfigDrawer.vue'));
+const RulesHostsWorkspace = defineAsyncComponent(() => import('./views/RulesHostsWorkspace.vue'));
+const NetworkWorkspace = defineAsyncComponent(() => import('./views/NetworkWorkspace.vue'));
+const DiagnosticsWorkspace = defineAsyncComponent(() => import('./views/DiagnosticsWorkspace.vue'));
+const SettingsWorkspace = defineAsyncComponent(() => import('./views/SettingsWorkspace.vue'));
+
 let unbindEvents: (() => void) | null = null;
+let unbindCloseGuard: (() => void) | null = null;
 let stopPolling: (() => void) | null = null;
 
 watch(
@@ -32,6 +34,9 @@ onMounted(async () => {
   initTheme();
   bindScrollAffordances();
   unbindEvents = engineStore.bindEngineEvents();
+  unbindCloseGuard = onEvent('desktop:confirm-close', () => {
+    desktopStore.state.modal = { type: 'confirmCloseApp' };
+  });
   try {
     await engineStore.refreshState(true);
   } catch { /* toast handled */ }
@@ -60,6 +65,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   unbindEvents?.();
+  unbindCloseGuard?.();
   stopPolling?.();
 });
 </script>

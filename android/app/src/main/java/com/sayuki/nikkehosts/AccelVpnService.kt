@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -25,6 +26,7 @@ import java.net.InetAddress
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -40,9 +42,12 @@ import java.util.concurrent.atomic.AtomicReference
 class AccelVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
+
+    @Volatile
     private var proxy: DnsProxy? = null
     private var lastStartId: Int = 0
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val physicalNetworks = ConcurrentHashMap<Network, LinkProperties>()
     private val cachedUpstreams = AtomicReference<List<String>>(FALLBACK_UPSTREAMS)
 
     override fun onCreate() {
@@ -98,7 +103,8 @@ class AccelVpnService : VpnService() {
 
     private fun startVpn(perApp: Boolean, targetPackage: String?) {
         lastError = null
-        val usePerApp = perApp && !targetPackage.isNullOrBlank()
+        var usePerApp = perApp && !targetPackage.isNullOrBlank()
+        var effectiveTarget = targetPackage
 
         val builder = Builder()
             .setSession("NIKKE Hosts Studio")
@@ -109,9 +115,13 @@ class AccelVpnService : VpnService() {
             .setBlocking(true)
         if (usePerApp) {
             try {
-                builder.addAllowedApplication(targetPackage)
+                builder.addAllowedApplication(effectiveTarget!!)
             } catch (e: PackageManager.NameNotFoundException) {
-                throw IllegalStateException("目标应用未安装：$targetPackage")
+                // 目标游戏已被卸载（例如系统 START_STICKY 重启）：退化为全机 DNS 并排除自身，避免崩溃
+                Log.w(TAG, "target package uninstalled, falling back to full-device DNS: $effectiveTarget", e)
+                usePerApp = false
+                effectiveTarget = null
+                builder.addDisallowedApplication(packageName)
             }
         } else {
             // 全机模式：排除本应用，避免引擎探测与上游 DNS 查询回环
@@ -130,6 +140,7 @@ class AccelVpnService : VpnService() {
             dnsLog = sharedDnsLog,
             upstreamProvider = { cachedUpstreams.get() },
             protectSocket = { socket -> this@AccelVpnService.protect(socket) },
+            protectTcpSocket = { socket -> this@AccelVpnService.protect(socket) },
         )
         tun = pfd
         proxy = dProxy
@@ -137,16 +148,16 @@ class AccelVpnService : VpnService() {
 
         val editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
         editor.putBoolean(PREF_PER_APP, usePerApp)
-        if (usePerApp) editor.putString(PREF_TARGET_PACKAGE, targetPackage) else editor.remove(PREF_TARGET_PACKAGE)
+        if (usePerApp) editor.putString(PREF_TARGET_PACKAGE, effectiveTarget) else editor.remove(PREF_TARGET_PACKAGE)
         editor.apply()
 
         state = VpnState(
             running = true,
             available = true,
-            targetPackage = if (usePerApp) targetPackage else null,
+            targetPackage = if (usePerApp) effectiveTarget else null,
             perApp = usePerApp,
             startedAt = LocalDateTime.now().format(START_TIME_FMT),
-            message = if (usePerApp) "已接管 $targetPackage 的 DNS 查询" else "全机 DNS 模式（已排除本应用）",
+            message = if (usePerApp) "已接管 $effectiveTarget 的 DNS 查询" else "全机 DNS 模式（已排除本应用）",
             fullDevice = isFullDevicePreferred(this),
         )
         updateNotification()
@@ -196,35 +207,47 @@ class AccelVpnService : VpnService() {
 
     private fun registerUpstreamMonitor() {
         unregisterUpstreamMonitor()
+        physicalNetworks.clear()
         refreshCachedUpstreams(null)
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                refreshCachedUpstreams(network)
+                cm.getLinkProperties(network)?.let { physicalNetworks[network] = it }
+                syncUnderlyingAndUpstreams(network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                cm.getLinkProperties(network)?.let { physicalNetworks[network] = it }
+                syncUnderlyingAndUpstreams(network)
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                val caps = cm.getNetworkCapabilities(network)
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-                val list = extractUpstreams(linkProperties)
-                if (list.isNotEmpty()) cachedUpstreams.set(list) else refreshCachedUpstreams(null)
+                physicalNetworks[network] = linkProperties
+                syncUnderlyingAndUpstreams(network)
             }
 
             override fun onLost(network: Network) {
-                refreshCachedUpstreams(null)
+                physicalNetworks.remove(network)
+                syncUnderlyingAndUpstreams(null)
             }
         }
         try {
-            cm.registerDefaultNetworkCallback(cb)
+            cm.registerNetworkCallback(request, cb)
             networkCallback = cb
         } catch (e: Exception) {
-            Log.w(TAG, "registerDefaultNetworkCallback failed", e)
+            Log.w(TAG, "registerNetworkCallback failed", e)
         }
     }
 
     private fun unregisterUpstreamMonitor() {
         val cb = networkCallback ?: return
         networkCallback = null
+        physicalNetworks.clear()
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         try {
             cm.unregisterNetworkCallback(cb)
@@ -232,39 +255,51 @@ class AccelVpnService : VpnService() {
         }
     }
 
-    private fun refreshCachedUpstreams(preferred: Network?) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        if (cm == null) {
-            cachedUpstreams.set(FALLBACK_UPSTREAMS)
-            return
+    private fun syncUnderlyingAndUpstreams(preferred: Network?) {
+        val nets = ArrayList<Network>(physicalNetworks.size)
+        if (preferred != null && physicalNetworks.containsKey(preferred)) {
+            nets.add(preferred)
         }
-        val candidates = LinkedHashSet<Network>()
-        if (preferred != null) candidates.add(preferred)
-        cm.activeNetwork?.let { candidates.add(it) }
+        for (net in physicalNetworks.keys) {
+            if (net != preferred) nets.add(net)
+        }
+        try {
+            setUnderlyingNetworks(if (nets.isEmpty()) null else nets.toTypedArray())
+        } catch (_: Exception) {
+        }
+        refreshCachedUpstreams(preferred)
+    }
+
+    private fun refreshCachedUpstreams(preferred: Network?) {
         val v4 = LinkedHashSet<String>()
         val v6 = LinkedHashSet<String>()
-        for (net in candidates) {
-            val caps = cm.getNetworkCapabilities(net) ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-            val lp = cm.getLinkProperties(net) ?: continue
+        if (preferred != null) {
+            physicalNetworks[preferred]?.let { collectUpstreams(it, v4, v6) }
+        }
+        for ((net, lp) in physicalNetworks) {
+            if (net == preferred) continue
             collectUpstreams(lp, v4, v6)
+        }
+        if (v4.isEmpty() && v6.isEmpty()) {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                val candidates = LinkedHashSet<Network>()
+                if (preferred != null) candidates.add(preferred)
+                cm.activeNetwork?.let { candidates.add(it) }
+                for (net in candidates) {
+                    val caps = cm.getNetworkCapabilities(net) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    val lp = cm.getLinkProperties(net) ?: continue
+                    collectUpstreams(lp, v4, v6)
+                }
+            }
         }
         val merged = ArrayList<String>(v4.size + v6.size)
         merged.addAll(v4)
         merged.addAll(v6)
         if (merged.isEmpty()) merged.addAll(FALLBACK_UPSTREAMS)
         cachedUpstreams.set(merged)
-    }
-
-    private fun extractUpstreams(lp: LinkProperties): List<String> {
-        val v4 = LinkedHashSet<String>()
-        val v6 = LinkedHashSet<String>()
-        collectUpstreams(lp, v4, v6)
-        val merged = ArrayList<String>(v4.size + v6.size)
-        merged.addAll(v4)
-        merged.addAll(v6)
-        return merged
     }
 
     private fun collectUpstreams(lp: LinkProperties, v4: MutableSet<String>, v6: MutableSet<String>) {
@@ -320,7 +355,7 @@ class AccelVpnService : VpnService() {
             "停止",
             stopIntent,
         ).build()
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("NIKKE 加速运行中")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -328,7 +363,10 @@ class AccelVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
             .addAction(stopAction)
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
     }
 
     private fun updateNotification() {
@@ -386,6 +424,7 @@ class AccelVpnService : VpnService() {
         var lastError: String? = null
             private set
 
+        @Volatile
         private var instance: AccelVpnService? = null
 
         fun clearLastError() {

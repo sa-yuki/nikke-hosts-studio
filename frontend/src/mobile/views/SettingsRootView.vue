@@ -1,16 +1,33 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { mobileStore } from '../stores/mobileStore';
 import { engineStore } from '@/shared/stores/engineStore';
 import { useThemeStore } from '@/shared/stores/themeStore';
 import { MODE_LABEL } from '@/shared/constants/domains';
+import { api } from '@/shared/api';
 import { copyText } from '@/shared/composables/useClipboard';
-import type { ThemeMode } from '@/shared/types';
+import { pushToast } from '@/shared/composables/useToast';
+import type { ThemeMode, UpdateInfo } from '@/shared/types';
 import AppIcon, { type IconName } from '@/shared/components/AppIcon.vue';
 
 const { pref, setTheme } = useThemeStore();
 const st = computed(() => engineStore.state.st);
 const mobile = computed(() => mobileStore.state.mobile);
+const updateBusy = ref(false);
+const updateInfo = ref<UpdateInfo | null>(null);
+
+async function handleCheckUpdate() {
+  if (updateBusy.value || !api.checkUpdate) return;
+  updateBusy.value = true;
+  try {
+    updateInfo.value = await api.checkUpdate();
+    pushToast(updateInfo.value.message, updateInfo.value.hasUpdate ? 'info' : 'ok');
+  } catch (e) {
+    pushToast(e instanceof Error ? e.message : String(e), 'warn');
+  } finally {
+    updateBusy.value = false;
+  }
+}
 
 const v6On = computed(() => st.value?.ipv6Available !== false);
 const fullDevice = computed(() => !!mobile.value?.vpn?.fullDevice);
@@ -186,6 +203,25 @@ const themeBtns: Array<{ mode: ThemeMode; icon: IconName; label: string }> = [
     <!-- About -->
     <div class="px-1 text-[12px] font-bold" style="color: var(--ui-muted);">关于</div>
     <section class="ui-card divide-y overflow-hidden" style="border-color: var(--ui-border);">
+      <button type="button" class="w-full p-3.5 flex items-center justify-between gap-2 border-0 bg-transparent text-left cursor-pointer text-[13px]" :disabled="updateBusy" data-action="mobile-check-update" @click="handleCheckUpdate">
+        <span>
+          检查更新
+          <small class="block text-[11.5px]" :style="{ color: updateInfo?.hasUpdate ? 'var(--ui-sky-ink)' : 'var(--ui-muted)' }">
+            {{ updateBusy ? '正在查询 GitHub Releases…' : updateInfo ? updateInfo.message : `当前版本 v${st?.version || '—'} · 点击手动检查` }}
+          </small>
+        </span>
+        <span v-if="updateBusy" class="ui-spinner" />
+        <AppIcon v-else name="refresh" :size="15" style="color: var(--ui-muted);" />
+      </button>
+      <a
+        v-if="updateInfo?.hasUpdate && updateInfo.releaseUrl"
+        :href="updateInfo.releaseUrl"
+        class="w-full p-3.5 flex items-center justify-between gap-2 text-[13px] no-underline"
+        style="color: var(--ui-sky-ink);"
+      >
+        <span>前往下载 v{{ updateInfo.latest }}</span>
+        <AppIcon name="external" :size="14" />
+      </a>
       <div class="p-3.5 flex items-center justify-between gap-2 text-[13px]">
         <span style="color: var(--ui-muted);">数据目录</span>
         <code class="flex-1 min-w-0 truncate text-[11.5px] text-right">{{ baseDir }}</code>

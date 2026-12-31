@@ -107,6 +107,13 @@ func splitHostsLines(text string) []string {
 	for sc.Scan() {
 		lines = append(lines, strings.TrimSuffix(sc.Text(), "\r"))
 	}
+	if sc.Err() != nil {
+		rawLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		lines = make([]string, 0, len(rawLines))
+		for _, line := range rawLines {
+			lines = append(lines, strings.TrimSuffix(line, "\r"))
+		}
+	}
 	return lines
 }
 
@@ -132,15 +139,9 @@ func writeFileInPlace(path string, data []byte) error {
 	return werr
 }
 
-// WriteHostsFile 先写同目录临时文件再改名替换，避免写一半崩溃把 hosts 截断；
+// writeRawHostsFile 先写同目录临时文件再改名替换，避免写一半崩溃把 hosts 截断；
 // 若改名被系统拒绝（常见于 hosts 的 ACL 或安全软件拦截），退回原地覆盖写入。
-func WriteHostsFile(path string, lines []string, bom bool) error {
-	text := strings.Join(lines, "\r\n")
-	text = strings.TrimRight(text, "\r\n") + "\r\n"
-	data := []byte(text)
-	if bom {
-		data = append(append([]byte{}, hostsBOM...), data...)
-	}
+func writeRawHostsFile(path string, data []byte) error {
 	tmp := path + ".tmp-" + strconv.Itoa(os.Getpid())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -169,34 +170,49 @@ func WriteHostsFile(path string, lines []string, bom bool) error {
 	return nil
 }
 
-// hostsIPs 返回 hosts 里当前给该域名写的全局地址（A + AAAA）。
-func (e *Engine) hostsIPs(domain string) []string {
-	out := []string{}
+// WriteHostsFile 按 CRLF 组装行并安全写入 hosts。
+func WriteHostsFile(path string, lines []string, bom bool) error {
+	text := strings.Join(lines, "\r\n")
+	text = strings.TrimRight(text, "\r\n") + "\r\n"
+	data := []byte(text)
+	if bom {
+		data = append(append([]byte{}, hostsBOM...), data...)
+	}
+	return writeRawHostsFile(path, data)
+}
+
+// hostsIPsMap 一次性解析 hosts 中所有域名的全局地址映射，供扫描流程按域名 O(1) 查询，
+// 避免在多域名并发扫描中重复读取与解析整个 hosts 文件。
+func (e *Engine) hostsIPsMap() map[string][]string {
+	out := map[string][]string{}
 	text, _, err := ReadHostsFile(e.paths.Hosts)
 	if err != nil {
 		return out
 	}
-	wanted := normDomain(domain)
 	for _, line := range splitHostsLines(text) {
 		rec := ParseHostsLine(line)
-		if rec == nil {
+		if rec == nil || !IPIsUsable(rec.IP) {
 			continue
 		}
-		match := false
 		for _, h := range rec.Hosts {
-			if normDomain(h) == wanted {
-				match = true
-				break
+			domain := normDomain(h)
+			if domain == "" {
+				continue
 			}
-		}
-		if !match {
-			continue
-		}
-		if IPIsUsable(rec.IP) && !containsString(out, rec.IP) {
-			out = append(out, rec.IP)
+			if !containsString(out[domain], rec.IP) {
+				out[domain] = append(out[domain], rec.IP)
+			}
 		}
 	}
 	return out
+}
+
+// hostsIPs 返回 hosts 里当前给该域名写的全局地址（A + AAAA）。
+func (e *Engine) hostsIPs(domain string) []string {
+	if ips := e.hostsIPsMap()[normDomain(domain)]; len(ips) > 0 {
+		return ips
+	}
+	return []string{}
 }
 
 // HostsEntry 是 hosts 里的一条 NIKKE 记录。
@@ -263,19 +279,23 @@ func (e *Engine) HostsRecords() []HostsEntry {
 	return hostsRecordsFromText(text)
 }
 
-// HostsRawLines 返回 hosts 中包含本工具管理域名（或 nikke 字样）的原始文本行。
-func (e *Engine) HostsRawLines() []string {
+func hostsRawLinesFromText(text string) []string {
 	out := []string{}
-	text, _, err := ReadHostsFile(e.paths.Hosts)
-	if err != nil {
-		return out
-	}
 	for _, line := range splitHostsLines(text) {
 		if strings.Contains(strings.ToLower(line), "nikke") || lineHasManagedHost(line) {
 			out = append(out, line)
 		}
 	}
 	return out
+}
+
+// HostsRawLines 返回 hosts 中包含本工具管理域名（或 nikke 字样）的原始文本行。
+func (e *Engine) HostsRawLines() []string {
+	text, _, err := ReadHostsFile(e.paths.Hosts)
+	if err != nil {
+		return []string{}
+	}
+	return hostsRawLinesFromText(text)
 }
 
 func containsString(list []string, s string) bool {

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"os/exec"
+	"sync/atomic"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/sa-yuki/nikke-hosts-studio/internal/desktop"
 	"github.com/sa-yuki/nikke-hosts-studio/internal/engine"
@@ -10,9 +13,10 @@ import (
 
 // App 暴露给前端的绑定方法集合。
 type App struct {
-	ctx     context.Context
-	engine  *engine.Engine
-	desktop *desktop.Controller
+	ctx       context.Context
+	engine    *engine.Engine
+	desktop   *desktop.Controller
+	allowQuit atomic.Bool
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -99,6 +103,11 @@ func (a *App) TestIPv6Egress() bool {
 	return a.engine.ProbeIPv6Egress()
 }
 
+// CheckUpdate 手动检查 GitHub Releases 是否有新版本。
+func (a *App) CheckUpdate() (*engine.UpdateInfo, error) {
+	return a.engine.CheckUpdate()
+}
+
 // OpenDataDir 在资源管理器中打开程序数据目录。
 func (a *App) OpenDataDir() {
 	_ = exec.Command("explorer", a.engine.Paths().Base).Start()
@@ -108,10 +117,23 @@ func (a *App) GetDesktopState() desktop.State                { return a.desktop.
 func (a *App) GetProcesses() ([]desktop.Process, error)      { return desktop.ListProcesses() }
 func (a *App) StartMonitor(req desktop.MonitorRequest) error { return a.desktop.StartMonitor(req) }
 func (a *App) StopMonitor() error                            { return a.desktop.StopMonitor() }
-func (a *App) PreviewSharing() (desktop.Preview, error)    { return a.desktop.PreviewSharing() }
+func (a *App) PreviewSharing(req desktop.ShareOptions) (desktop.Preview, error) {
+	return a.desktop.PreviewSharing(req)
+}
 func (a *App) StartSharing(req desktop.ShareRequest) error { return a.desktop.StartSharing(req) }
-func (a *App) UpdateSharing(previewID string) error        { return a.desktop.UpdateSharing(previewID) }
-func (a *App) StopSharing() error                          { return a.desktop.StopSharing() }
+func (a *App) UpdateSharing(req desktop.ShareRequest) error {
+	return a.desktop.UpdateSharing(req)
+}
+func (a *App) TestSharing() (desktop.SharingTestResult, error) {
+	return a.desktop.TestSharing()
+}
+func (a *App) StopSharing() error { return a.desktop.StopSharing() }
+func (a *App) ForceQuit() {
+	a.allowQuit.Store(true)
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
+}
 func (a *App) PreviewModuleShare(req desktop.ModuleShareOptions) (desktop.ModuleSharePreview, error) {
 	return a.desktop.PreviewModuleShare(req)
 }

@@ -10,7 +10,9 @@ import android.os.Looper
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * WebView ↔ mobile.Engine 的 JSON 桥，与 frontend/src/shared/api/bridge.js 的协议一一对应：
@@ -37,7 +39,10 @@ class EngineBridge(
 ) : EventSink {
 
     private val main = Handler(Looper.getMainLooper())
-    private val workers: ExecutorService = Executors.newCachedThreadPool()
+    private val workerSeq = AtomicInteger(1)
+    private val workers: ExecutorService = Executors.newCachedThreadPool(ThreadFactory { r ->
+        Thread(r, "NikkeBridge-${workerSeq.getAndIncrement()}").apply { isDaemon = true }
+    })
     private val destroyed = AtomicBoolean(false)
 
     @JavascriptInterface
@@ -54,8 +59,8 @@ class EngineBridge(
                     } else {
                         engine.call(method, reqJson) ?: ""
                     }
-                } catch (e: Exception) {
-                    error = e.message ?: e.toString()
+                } catch (t: Throwable) {
+                    error = t.message ?: t.toString()
                 }
                 if (destroyed.get()) return@execute
                 // JSONObject.quote 负责把回包安全转义成 JS 字符串字面量。

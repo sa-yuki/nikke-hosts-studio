@@ -38,10 +38,12 @@ type stabEntry struct {
 	stats ProbeStats
 }
 
-// stabFlight 让同一 IP 的稳定性采样只执行一次，其余并发请求等待并复用结果。
+// stabFlight 让同一 IP 的稳定性采样只执行一次，其余并发请求等待并复用结果；
+// 首个请求被取消时不影响其余活跃请求重试。
 type stabFlight struct {
-	done  chan struct{}
-	stats ProbeStats
+	done      chan struct{}
+	stats     ProbeStats
+	cancelled bool
 }
 
 type engineCache struct {
@@ -89,6 +91,7 @@ type Engine struct {
 	lookupFn    func(domain string) ([]string, error)
 	ipv6Fn      func() bool
 	tcpProbeFn  func(context.Context, string, bool) *int
+	stabProbeFn func(context.Context, string) (ProbeStats, bool)
 	httpProbeFn func(context.Context, string, string) HTTPProbeResult
 }
 
@@ -223,7 +226,7 @@ func (e *Engine) saveIPMode(mode string) bool {
 		return false
 	}
 	data = append(data, '\n')
-	return os.WriteFile(e.paths.ConfigFile, data, 0o644) == nil
+	return writeFileAtomic(e.paths.ConfigFile, data) == nil
 }
 
 // SaveIPMode 保存写入模式（供界面切换模式时调用）。

@@ -14,6 +14,7 @@ import { fmtRate, ipRates, snapshotDiff } from '@/shared/selectors/network';
 import { groupByIP, hostsStatus, recCompare } from '@/shared/selectors/engine';
 import { dnsStats, entriesForAccel, rulesCompare } from '@/shared/selectors/mobile';
 import LogConsole from '@/shared/components/LogConsole.vue';
+import ModalDialog from '@/shared/components/ModalDialog.vue';
 import DomainGroupPicker from '@/shared/components/DomainGroupPicker.vue';
 import { copyText } from '@/shared/composables/useClipboard';
 import { createEngineStore } from '@/shared/stores/engineStore';
@@ -181,6 +182,14 @@ describe('base UI primitives', () => {
     await Promise.resolve();
     expect(store.logLines.value).toEqual(['scan line']);
     expect(store.defaultsLogLines.value).toEqual(['defaults line']);
+    expect(store.logEntries.value).toHaveLength(1);
+    expect(store.logEntries.value[0].text).toBe('scan line');
+    expect(store.defaultsLogEntries.value[0].id).toBeGreaterThan(store.logEntries.value[0].id);
+
+    const wrapper = mount(LogConsole, {
+      props: { entries: store.logEntries.value, seq: store.logSeq.value, title: 'engine · 稳定键日志' },
+    });
+    expect(wrapper.findAll('.log-line').map((n) => n.text())).toEqual(['scan line']);
 
     store.state.defaultsBusy = true;
     store.state.scanReq.domains = new Set(['nikke-jp.com']);
@@ -190,5 +199,33 @@ describe('base UI primitives', () => {
     store.state.scanning = true;
     expect(await store.runCheckDefaults()).toBeNull();
     store.state.scanning = false;
+  });
+
+  it('DomainGroupPicker filters domains by keyword and ModalDialog only binds Escape while open', async () => {
+    const picker = mount(DomainGroupPicker, {
+      props: {
+        domains: [
+          { domain: 'jp-lobby.nikke-kr.com', role: '日服联机网关', group: 'jp', needSpeed: false },
+          { domain: 'www.blablalink.com', role: '官方论坛主站', group: 'forum', needSpeed: false },
+        ],
+        selected: new Set(['jp-lobby.nikke-kr.com']),
+      },
+    });
+    const input = picker.find('input[type="search"]');
+    await input.setValue('blablalink');
+    expect(picker.text()).toContain('www.blablalink.com');
+    expect(picker.text()).not.toContain('jp-lobby.nikke-kr.com');
+
+    const modal = mount(ModalDialog, {
+      props: { open: false, title: '测试弹窗' },
+      global: { stubs: { Teleport: true } },
+    });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(modal.emitted('close')).toBeUndefined();
+
+    await modal.setProps({ open: true });
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(modal.emitted('close')).toHaveLength(1);
+    modal.unmount();
   });
 });

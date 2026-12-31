@@ -651,7 +651,7 @@ function demoState() {
     v6Seeds: demo.v6Seeds, builtinV6: demo.builtinV6,
     speedCache: demo.speedPath, speedMeta: demo.speedMeta,
     applyLogTail: demo.applyLogTail,
-    dnsIPv4Count: 37, dnsIPv6Count: 35, dohCount: 1,
+    dnsIPv4Count: 50, dnsIPv6Count: 41, dohCount: 2,
     ipv6Available: demo.ipv6Available,
     paths: {
       base: BASE, hosts: 'C:\\Windows\\System32\\drivers\\etc\\hosts', backupDir: BASE + '\\backup',
@@ -893,15 +893,15 @@ export function createDemoApi() {
     },
     testDNS: async (family) => {
       const servers = family === 6
-        ? ['2400:3200::1', '2400:3200:baba::1', '2402:4e00::', '2402:4e00:1::', '240c::6666', '2606:4700:4700::1111', '2001:4860:4860::8888', '2620:fe::fe', '2a10:50c0::ad1:ff']
-        : ['223.5.5.5', '223.6.6.6', '119.29.29.29', '114.114.114.114', '180.76.76.76', '8.8.8.8', '1.1.1.1', '9.9.9.9', '208.67.222.222', '94.140.14.14'];
+        ? ['2400:3200::1', '2400:3200:baba::1', '2402:4e00::', '2402:4e00:1::', '240c::6666', '2606:4700:4700::1111', '2001:4860:4860::8888', '2620:fe::fe', '2a10:50c0::1:ff', '2610:a1:1018::1']
+        : ['223.5.5.5', '223.6.6.6', '119.29.29.29', '180.184.1.1', '114.114.114.114', '8.8.8.8', '1.1.1.1', '168.126.63.1', '210.220.163.82', '94.140.14.140'];
       await sleep(450);
       return servers.map((s, i) => ({
         server: s, ok: i !== 5, ms: 12 + Math.floor(Math.random() * 70), ips: i === 5 ? [] : (family === 6 ? ['2400:3200::1', '2400:3200:baba::1'] : ['223.5.5.5', '223.6.6.6']),
       }));
     },
     testDOH: async () => {
-      const servers = ['https://doh.pub/dns-query'];
+      const servers = ['https://doh.pub/dns-query', 'https://223.5.5.5/dns-query'];
       await sleep(450);
       return servers.map((s) => ({
         server: s, ok: true, ms: 120 + Math.floor(Math.random() * 180), ips: ['223.5.5.5', '223.6.6.6'],
@@ -971,6 +971,16 @@ export function createDemoApi() {
     },
     getDnsLog: async () => ({ entries: demoMobile.dnsLog }),
     openVpnSettings: async () => ({ ok: true }),
+    checkUpdate: async () => {
+      await sleep(160);
+      return {
+        current: demo.version,
+        latest: demo.version,
+        hasUpdate: false,
+        releaseUrl: 'https://github.com/sa-yuki/nikke-hosts-studio/releases',
+        message: `当前已是最新版本 v${demo.version}`,
+      };
+    },
     on: (event, cb) => {
       if (!demo.listeners.has(event)) demo.listeners.set(event, new Set());
       demo.listeners.get(event).add(cb);

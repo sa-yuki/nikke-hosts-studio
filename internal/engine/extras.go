@@ -1,11 +1,9 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -67,7 +65,7 @@ func (e *Engine) GetState() State {
 		IsAdmin:       IsAdmin(),
 		Mode:          e.LoadIPMode(),
 		Domains:       Domains,
-		Entries:       e.Recommendations(),
+		Entries:       []Entry{},
 		Backups:       e.Backups(),
 		SpeedCache:    e.readSpeedCache(),
 		SpeedMeta:     e.readSpeedMeta(),
@@ -86,19 +84,37 @@ func (e *Engine) GetState() State {
 		IPv6SeedsFile: e.paths.IPv6SeedsFile, SpeedCache: e.paths.SpeedCache,
 		ApplyLog: e.paths.ApplyLog, DefaultReport: e.paths.DefaultReport,
 	}
-	if _, err := os.Stat(e.paths.Hosts); err == nil {
+	// 单次读取 hosts 同时提取生效记录与原始行，避免重复读盘解析。
+	if text, _, err := ReadHostsFile(e.paths.Hosts); err == nil {
 		st.HostsExists = true
-	}
-	st.Current = e.HostsRecords()
-	if st.Current == nil {
+		st.Current = hostsRecordsFromText(text)
+		st.RawHostsLines = hostsRawLinesFromText(text)
+	} else {
+		if _, statErr := os.Stat(e.paths.Hosts); statErr == nil {
+			st.HostsExists = true
+		}
 		st.Current = []HostsEntry{}
+		st.RawHostsLines = []string{}
 	}
-	st.RawHostsLines = e.HostsRawLines()
+	// 单次读取推荐清单同时解析条目与展示文本。
 	if raw, err := os.ReadFile(e.paths.Recommended); err == nil {
 		st.HasRecommended = true
 		st.RecommendedText = strings.TrimPrefix(string(raw), "\uFEFF")
 		if info, err := os.Stat(e.paths.Recommended); err == nil {
 			st.RecommendedTime = info.ModTime().Format("2006-01-02 15:04:05")
+		}
+		for _, line := range splitHostsLines(st.RecommendedText) {
+			rec := ParseHostsLine(line)
+			if rec == nil {
+				continue
+			}
+			for _, h := range rec.Hosts {
+				d := normDomain(h)
+				if !IsValidDomain(d) || !IPIsUsable(rec.IP) {
+					continue
+				}
+				st.Entries = append(st.Entries, Entry{Domain: d, IP: rec.IP, Family: IPVersion(rec.IP)})
+			}
 		}
 	}
 	// 手填 IPv6 候选（按域名在 DOMAINS 中的顺序）
@@ -288,10 +304,3 @@ func (e *Engine) SetSpeedPath(raw string) (*SpeedPathResult, error) {
 	}
 	return &SpeedPathResult{Action: "set", Path: path, Kbps: kbps, Cached: cached, Message: msg}, nil
 }
-
-func (e *Engine) stateJSON() []byte {
-	b, _ := json.Marshal(e.GetState())
-	return b
-}
-
-var _ = filepath.Join

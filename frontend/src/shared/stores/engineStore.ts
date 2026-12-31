@@ -15,8 +15,15 @@ import type {
 import { CORE_DOMAINS, groupedDomains } from '../constants/domains';
 import { api, onEvent } from '../api';
 import { pushToast, type ToastAction } from '../composables/useToast';
+import { logClass } from '../utils/format';
 
 const MAX_LOG_LINES = 2000;
+
+export interface LogEntry {
+  id: number;
+  text: string;
+  cls: string;
+}
 
 export interface EngineStore {
   st: EngineState | null;
@@ -60,9 +67,12 @@ export type LogTarget = 'scan' | 'defaults';
 
 export function createEngineStore() {
   const logLines = shallowRef<string[]>([]);
+  const logEntries = shallowRef<LogEntry[]>([]);
   const logSeq = ref(0);
   const defaultsLogLines = shallowRef<string[]>([]);
+  const defaultsLogEntries = shallowRef<LogEntry[]>([]);
   const defaultsLogSeq = ref(0);
+  let nextLogId = 1;
   let scanLogFlushScheduled = false;
   let defaultsLogFlushScheduled = false;
 
@@ -106,11 +116,16 @@ export function createEngineStore() {
   function pushLog(line: string, target: LogTarget = 'scan') {
     const isDefaults = target === 'defaults';
     const targetRef = isDefaults ? defaultsLogLines : logLines;
+    const entryRef = isDefaults ? defaultsLogEntries : logEntries;
     const seqRef = isDefaults ? defaultsLogSeq : logSeq;
     const arr = targetRef.value;
+    const entries = entryRef.value;
     arr.push(line);
+    entries.push({ id: nextLogId++, text: line, cls: logClass(line) });
     if (arr.length > MAX_LOG_LINES) {
-      arr.splice(0, arr.length - MAX_LOG_LINES);
+      const drop = arr.length - MAX_LOG_LINES;
+      arr.splice(0, drop);
+      entries.splice(0, drop);
     }
     if (isDefaults) {
       if (!defaultsLogFlushScheduled) {
@@ -119,6 +134,7 @@ export function createEngineStore() {
           defaultsLogFlushScheduled = false;
           seqRef.value++;
           triggerRef(targetRef);
+          triggerRef(entryRef);
         });
       }
     } else if (!scanLogFlushScheduled) {
@@ -127,6 +143,7 @@ export function createEngineStore() {
         scanLogFlushScheduled = false;
         seqRef.value++;
         triggerRef(targetRef);
+        triggerRef(entryRef);
       });
     }
   }
@@ -134,9 +151,11 @@ export function createEngineStore() {
   function clearLogs(target: LogTarget = 'scan') {
     if (target === 'defaults') {
       defaultsLogLines.value = [];
+      defaultsLogEntries.value = [];
       defaultsLogSeq.value++;
     } else {
       logLines.value = [];
+      logEntries.value = [];
       logSeq.value++;
     }
   }
@@ -475,8 +494,10 @@ export function createEngineStore() {
   return {
     state,
     logLines,
+    logEntries,
     logSeq,
     defaultsLogLines,
+    defaultsLogEntries,
     defaultsLogSeq,
     pushLog,
     clearLogs,

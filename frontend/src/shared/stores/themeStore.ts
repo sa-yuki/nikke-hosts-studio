@@ -50,7 +50,7 @@ function syncDomAndNative() {
     if (meta) meta.setAttribute('content', dark ? '#0d0f14' : '#f6f7f9');
   }
   if (!isDemo && !isMobile && typeof window !== 'undefined') {
-    const rt = (window as unknown as { runtime?: Record<string, (...args: unknown[]) => void> }).runtime;
+    const rt = window.runtime;
     try {
       if (dark) {
         rt?.WindowSetDarkTheme?.();

@@ -137,16 +137,24 @@ func New(hosts, recommended string) *Controller {
 		hosts:       hosts,
 		recommended: recommended,
 		monitor:     MonitorState{Status: "stopped", Rates: []Rate{}, Processes: []Process{}},
-		sharing:     SharingState{Status: "stopped", Clients: []ClientStats{}, Snapshot: Snapshot{Entries: []engine.Entry{}}},
+		sharing:     SharingState{Status: "stopped", Source: ModuleSourceHosts, Upstream: []string{}, Clients: []ClientStats{}, RecentHits: []DNSHitRecord{}, Snapshot: Snapshot{Entries: []engine.Entry{}}},
 		moduleShare: ModuleShareState{Status: "stopped", Source: ModuleSourceHosts, IncludeDirectRules: true, Artifacts: []ModuleClientArtifact{}, ExcludedDirect: []string{}, Snapshot: Snapshot{Entries: []engine.Entry{}}},
 	}
+}
+func (c *Controller) IsSharingRunning() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sharing.Running || c.sharing.Status == "starting"
 }
 func (c *Controller) State() State {
 	c.mu.Lock()
 	monitor, sharing, mod := c.monitor, c.sharing, c.moduleShare
 	monitor.Rates = append([]Rate{}, monitor.Rates...)
 	monitor.Processes = append([]Process{}, monitor.Processes...)
+	sharing.Upstream = append([]string{}, sharing.Upstream...)
+	sharing.CustomUpstream = append([]string{}, sharing.CustomUpstream...)
 	sharing.Clients = append([]ClientStats{}, sharing.Clients...)
+	sharing.RecentHits = append([]DNSHitRecord{}, sharing.RecentHits...)
 	sharing.Snapshot.Entries = append([]engine.Entry{}, sharing.Snapshot.Entries...)
 	mod.Artifacts = append([]ModuleClientArtifact{}, mod.Artifacts...)
 	mod.ExcludedDirect = append([]string{}, mod.ExcludedDirect...)
@@ -156,24 +164,29 @@ func (c *Controller) State() State {
 		monitor.Status = "stale"
 		monitor.Message = "本机采集尚未返回新窗口，读数已过期"
 	}
-	if monitor.Running || sharing.Running {
-		if snapshot, ips, err := c.cachedSnapshot(); err == nil {
-			sharing.SourceChanged = sharing.Running && snapshot.ID != sharing.Snapshot.ID
+	if monitor.Running {
+		if _, ips, err := c.cachedSnapshot(); err == nil {
 			classifyRates(&monitor, ips)
 		} else {
-			if sharing.Running {
-				sharing.SourceError = "无法读取当前 hosts，继续使用已确认规则"
-			}
 			monitor.OtherBPS = monitor.TotalBPS
-			if monitor.Running {
-				if monitor.Status == "running" || monitor.Status == "partial" {
-					monitor.Status = "partial"
-				}
-				if monitor.Message != "" {
-					monitor.Message += "；"
-				}
-				monitor.Message += "无法读取当前 hosts，流量暂归入其他目标"
+			if monitor.Status == "running" || monitor.Status == "partial" {
+				monitor.Status = "partial"
 			}
+			if monitor.Message != "" {
+				monitor.Message += "；"
+			}
+			monitor.Message += "无法读取当前 hosts，流量暂归入其他目标"
+		}
+	}
+	if sharing.Running {
+		src := sharing.Source
+		if src == "" {
+			src = ModuleSourceHosts
+		}
+		if snapshot, err := c.cachedSourceSnapshot(src); err == nil {
+			sharing.SourceChanged = snapshot.ID != sharing.Snapshot.ID
+		} else {
+			sharing.SourceError = "无法读取当前规则源，继续使用已确认规则"
 		}
 	}
 	if mod.Running {
@@ -268,36 +281,63 @@ func (c *Controller) StopMonitor() error {
 	}
 	return err
 }
-func (c *Controller) PreviewSharing() (Preview, error) {
-	snapshot, err := ReadSnapshot(c.hosts)
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Controller) PreviewSharing(opts ShareOptions) (Preview, error) {
+	source, err := NormalizeModuleSource(opts.Source)
 	if err != nil {
 		return Preview{}, err
 	}
-	if err = validateSnapshot(snapshot); err != nil {
+	snapshot, err := c.readSourceSnapshot(source)
+	if err != nil {
 		return Preview{}, err
 	}
-	adapters, err := ListAdapters()
+	adapters, err := ListAdaptersWithOptions(opts.IncludeVirtual)
 	if err != nil {
 		return Preview{}, err
 	}
 	c.mu.Lock()
 	previous := c.sharing.Snapshot
 	c.mu.Unlock()
-	return Preview{Snapshot: snapshot, Previous: previous, Adapters: adapters}, nil
+	return Preview{
+		Source:         source,
+		Snapshot:       snapshot,
+		Previous:       previous,
+		Adapters:       adapters,
+		HasRecommended: c.hasRecommendedFile(),
+	}, nil
 }
 func (c *Controller) StartSharing(req ShareRequest) error {
-	snapshot, err := ReadSnapshot(c.hosts)
+	source, err := NormalizeModuleSource(req.Source)
 	if err != nil {
 		return err
 	}
-	if err = validateSnapshot(snapshot); err != nil {
+	snapshot, err := c.readSourceSnapshot(source)
+	if err != nil {
 		return err
 	}
 	if snapshot.ID != req.PreviewID {
-		return errors.New("hosts 已改变，请重新预览后确认")
+		return errors.New("规则内容已改变，请重新预览后确认")
 	}
-	adapter, err := selectAdapter(req.AdapterID)
+	customUpstream, err := parseCustomUpstreamDNS(req.CustomUpstream, "")
 	if err != nil {
+		return err
+	}
+	adapter, err := selectAdapterWithOptions(req.AdapterID, req.IncludeVirtual, len(customUpstream) > 0)
+	if err != nil {
+		return err
+	}
+	if err = verifyAdapterDNSWithUpstream(adapter, customUpstream); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -313,9 +353,26 @@ func (c *Controller) StartSharing(req ShareRequest) error {
 	generation := c.sharingGeneration
 	ctx, cancel := context.WithCancel(context.Background())
 	c.sharingCancel = cancel
-	c.sharing = SharingState{Status: "starting", Message: "正在开启 DNS 与局域网防火墙，必要时请确认管理员授权", Clients: []ClientStats{}, Snapshot: snapshot, Adapter: adapter}
+	c.sharing = SharingState{
+		Status:         "starting",
+		Message:        "正在开启 DNS 与局域网防火墙，必要时请确认管理员授权",
+		Source:         source,
+		Upstream:       append([]string{}, customUpstream...),
+		CustomUpstream: append([]string{}, customUpstream...),
+		Clients:        []ClientStats{},
+		RecentHits:     []DNSHitRecord{},
+		Snapshot:       snapshot,
+		Adapter:        adapter,
+	}
 	c.mu.Unlock()
-	job, scanner, reply, err := startHelper(ctx, command{Kind: "sharing", Adapter: adapter, Snapshot: snapshot})
+	job, scanner, reply, err := startHelper(ctx, command{
+		Kind:           "sharing",
+		Adapter:        adapter,
+		Snapshot:       snapshot,
+		Source:         source,
+		CustomUpstream: customUpstream,
+		IncludeVirtual: req.IncludeVirtual,
+	})
 	c.mu.Lock()
 	if generation != c.sharingGeneration || ctx.Err() != nil {
 		c.mu.Unlock()
@@ -346,26 +403,45 @@ func (c *Controller) StartSharing(req ShareRequest) error {
 	go c.readJob(job, scanner, generation, "sharing")
 	return nil
 }
-func (c *Controller) UpdateSharing(previewID string) error {
-	snapshot, err := ReadSnapshot(c.hosts)
-	if err != nil {
-		return err
-	}
-	if err = validateSnapshot(snapshot); err != nil {
-		return err
-	}
-	if snapshot.ID != previewID {
-		return errors.New("hosts 已改变，请重新预览后确认")
-	}
+func (c *Controller) UpdateSharing(req ShareRequest) error {
 	c.mu.Lock()
 	job := c.sharingJob
 	generation := c.sharingGeneration
 	running := c.sharing.Running
+	currentAdapter := c.sharing.Adapter
+	currentSource := c.sharing.Source
 	c.mu.Unlock()
+	if req.Source == "" && currentSource != "" {
+		req.Source = currentSource
+	}
+	source, err := NormalizeModuleSource(req.Source)
+	if err != nil {
+		return err
+	}
+	snapshot, err := c.readSourceSnapshot(source)
+	if err != nil {
+		return err
+	}
+	if snapshot.ID != req.PreviewID {
+		return errors.New("规则内容已改变，请重新预览后确认")
+	}
 	if job == nil || !running {
 		return errors.New("局域网共享未运行")
 	}
-	if err = job.send(command{Kind: "reload", Snapshot: snapshot}); err != nil {
+	parsedUpstream, err := parseCustomUpstreamDNS(req.CustomUpstream, currentAdapter.IP)
+	if err != nil {
+		return err
+	}
+	if err = verifyAdapterDNSWithUpstream(currentAdapter, parsedUpstream); err != nil {
+		return err
+	}
+	if err = job.send(command{
+		Kind:           "reload",
+		Snapshot:       snapshot,
+		Source:         source,
+		CustomUpstream: parsedUpstream,
+		UpdateUpstream: true,
+	}); err != nil {
 		return err
 	}
 	deadline := time.NewTimer(5 * time.Second)
@@ -379,7 +455,9 @@ func (c *Controller) UpdateSharing(previewID string) error {
 		case <-poll.C:
 			c.mu.Lock()
 			stopped := c.sharingJob != job || c.sharingGeneration != generation
-			applied := c.sharing.Snapshot.ID == snapshot.ID
+			applied := c.sharing.Snapshot.ID == snapshot.ID &&
+				(c.sharing.Source == "" || c.sharing.Source == source) &&
+				sameStringSlice(c.sharing.CustomUpstream, parsedUpstream)
 			c.mu.Unlock()
 			if stopped {
 				return errors.New("更新期间共享已停止，请恢复手机原 DNS")
@@ -389,6 +467,19 @@ func (c *Controller) UpdateSharing(previewID string) error {
 			}
 		}
 	}
+}
+func (c *Controller) TestSharing() (SharingTestResult, error) {
+	c.mu.Lock()
+	running := c.sharing.Running
+	adapter := c.sharing.Adapter
+	snap := c.sharing.Snapshot
+	c.mu.Unlock()
+	if !running || adapter.IP == "" {
+		return SharingTestResult{}, errors.New("局域网 DNS 尚未运行")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return runLiveDNSSelfTest(ctx, net.JoinHostPort(adapter.IP, "53"), snap), nil
 }
 func (c *Controller) StopSharing() error {
 	c.mu.Lock()

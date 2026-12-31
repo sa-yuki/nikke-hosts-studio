@@ -19,7 +19,7 @@ import (
 	"github.com/sa-yuki/nikke-hosts-studio/internal/engine"
 )
 
-//go:embed all:frontend/dist
+//go:embed all:frontend/dist-desktop
 var assets embed.FS
 
 // windowBackground 按系统浅色 / 深色偏好设置 WebView 初始背景色，
@@ -56,7 +56,7 @@ func main() {
 		return
 	}
 
-	frontend, err := fs.Sub(assets, "frontend/dist")
+	frontend, err := fs.Sub(assets, "frontend/dist-desktop")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -74,6 +74,10 @@ func main() {
 		AssetServer: &assetserver.Options{Assets: frontend},
 		OnStartup:   app.startup,
 		OnBeforeClose: func(ctx context.Context) bool {
+			if !app.allowQuit.Load() && app.desktop.IsSharingRunning() {
+				runtime.EventsEmit(ctx, "desktop:confirm-close", nil)
+				return true
+			}
 			app.engine.Cancel()
 			app.desktop.Close()
 			return false

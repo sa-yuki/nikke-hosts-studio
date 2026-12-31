@@ -1,6 +1,7 @@
 package com.sayuki.nikkehosts
 
-import java.time.LocalTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
 import java.util.Locale
@@ -9,7 +10,7 @@ import java.util.Locale
  * 最近 DNS 拦截日志的环形缓冲。
  * 后续由 DnsProxy 在应答每次查询时写入；GetDnsLog / GetMobileState 读取。
  */
-class DnsLog(private val capacity: Int = 50) {
+class DnsLog(private val capacity: Int = 200) {
 
     data class Entry(
         val at: String,
@@ -21,7 +22,17 @@ class DnsLog(private val capacity: Int = 50) {
         val note: String = "",
     )
 
-    private val items = ArrayDeque<Entry>()
+    private data class RawEntry(
+        val atMillis: Long,
+        val domain: String,
+        val qtype: String,
+        val hit: Boolean,
+        val ips: List<String>,
+        val source: String,
+        val note: String,
+    )
+
+    private val items = ArrayDeque<RawEntry>()
 
     @Synchronized
     fun add(
@@ -32,17 +43,29 @@ class DnsLog(private val capacity: Int = 50) {
         source: String = "",
         note: String = "",
     ) {
-        val at = LocalTime.now().format(TIME_FMT)
-        items.addLast(Entry(at, domain, qtype, hit, ips, source, note))
+        items.addLast(RawEntry(System.currentTimeMillis(), domain, qtype, hit, ips, source, note))
         while (items.size > capacity) items.removeFirst()
     }
 
     /** 返回最近 limit 条（时间升序）。 */
-    @Synchronized
     fun tail(limit: Int = capacity): List<Entry> {
         if (limit <= 0) return emptyList()
-        val all = items.toList()
-        return if (all.size > limit) all.subList(all.size - limit, all.size).toList() else all
+        val snapshot: List<RawEntry> = synchronized(this) {
+            val all = items.toList()
+            if (all.size > limit) all.subList(all.size - limit, all.size).toList() else all
+        }
+        val zone = ZoneId.systemDefault()
+        return snapshot.map { raw ->
+            Entry(
+                at = Instant.ofEpochMilli(raw.atMillis).atZone(zone).format(TIME_FMT),
+                domain = raw.domain,
+                qtype = raw.qtype,
+                hit = raw.hit,
+                ips = raw.ips,
+                source = raw.source,
+                note = raw.note,
+            )
+        }
     }
 
     @Synchronized

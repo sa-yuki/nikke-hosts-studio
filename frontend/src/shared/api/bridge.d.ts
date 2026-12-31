@@ -17,8 +17,12 @@ import type {
   ScanRequest,
   ScanResult,
   SeedTestResult,
+  ShareOptions,
   SharePreview,
+  ShareRequest,
+  SharingTestResult,
   SpeedPathResult,
+  UpdateInfo,
 } from '../types';
 
 export interface StudioApi {
@@ -38,15 +42,18 @@ export interface StudioApi {
   testDNS(family: 4 | 6): Promise<DNSProbe[]>;
   testDOH(): Promise<DNSProbe[]>;
   testIPv6Egress(): Promise<boolean>;
+  checkUpdate?(): Promise<UpdateInfo>;
   openDataDir(): Promise<void>;
   getDesktopState?(): Promise<DesktopState>;
   getProcesses?(): Promise<ProcessInfo[]>;
   startMonitor?(req: { processes: ProcessInfo[] }): Promise<void>;
   stopMonitor?(): Promise<void>;
-  previewSharing?(): Promise<SharePreview>;
-  startSharing?(req: { adapterId?: string; previewId: string }): Promise<void>;
-  updateSharing?(previewId: string): Promise<void>;
+  previewSharing?(req?: ShareOptions): Promise<SharePreview>;
+  startSharing?(req: ShareRequest): Promise<void>;
+  updateSharing?(req: ShareRequest | string): Promise<void>;
+  testSharing?(): Promise<SharingTestResult>;
   stopSharing?(): Promise<void>;
+  forceQuit?(): Promise<void>;
   previewModuleShare?(req: ModuleShareOptions): Promise<ModuleSharePreview>;
   startModuleShare?(req: ModuleShareRequest): Promise<void>;
   updateModuleShare?(req: ModuleShareRequest): Promise<void>;

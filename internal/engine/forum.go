@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -77,6 +79,77 @@ func forumHTTPProbeContext(ctx context.Context, ip, domain string) HTTPProbeResu
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	tr.MaxResponseHeaderBytes = 64 * 1024
 	return probeForumHTTPWithClient(ctx, client, "https://"+domain, forumProbeFor(domain))
+}
+
+// forumCertAndHTTPProbeContext 在单次严格 TLS 连接内同时完成证书校验与论坛 HTTP 探测，
+// 避免论坛域名对每个存活候选建立两次重复 TLS 握手，同时保持证书状态与 HTTP 结果清晰分离。
+func (e *Engine) forumCertAndHTTPProbeContext(ctx context.Context, ip, domain string) (CertResult, *HTTPProbeResult) {
+	domain = normDomain(domain)
+	key := ip + "|" + domain
+	now := time.Now()
+	e.cache.mu.Lock()
+	if c, ok := e.cache.cert[key]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second && !c.cert.OK {
+		e.cache.mu.Unlock()
+		return c.cert, nil
+	}
+	e.cache.mu.Unlock()
+	if ctx.Err() != nil {
+		return CertResult{Text: "失败", State: "fail", Note: "已取消"}, nil
+	}
+
+	client := cloudHTTPClient(domain, ip, 3*time.Second)
+	defer client.CloseIdleConnections()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	tr := client.Transport.(*http.Transport)
+	tr.TLSClientConfig = &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12}
+	tr.MaxResponseHeaderBytes = 64 * 1024
+
+	var (
+		mu       sync.Mutex
+		tlsDone  bool
+		tlsErr   error
+		tlsValid bool
+	)
+	trace := &httptrace.ClientTrace{
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			mu.Lock()
+			tlsDone = true
+			tlsErr = err
+			tlsValid = err == nil
+			mu.Unlock()
+		},
+	}
+	traceCtx := httptrace.WithClientTrace(ctx, trace)
+	httpRes := probeForumHTTPWithClient(traceCtx, client, "https://"+domain, forumProbeFor(domain))
+	if ctx.Err() != nil {
+		return CertResult{Text: "失败", State: "fail", Note: "已取消"}, nil
+	}
+
+	mu.Lock()
+	done, tErr, valid := tlsDone, tlsErr, tlsValid
+	mu.Unlock()
+
+	var cert CertResult
+	var outHTTP *HTTPProbeResult
+	switch {
+	case valid:
+		cert = CertResult{Text: "OK", State: "ok", OK: true}
+		outHTTP = &httpRes
+	case done && tErr != nil:
+		chain, note := classifyTLSError(ctx, ip, domain, tErr)
+		cert = certResultFromChain(chain, note)
+	default:
+		// 未完成 TLS 握手（例如建连超时/被重置），归类到证书/建连失败并跳过 HTTP 结果。
+		chain, note := classifyTLSError(ctx, ip, domain, fmt.Errorf("%s", httpRes.Note))
+		cert = certResultFromChain(chain, note)
+	}
+
+	if ctx.Err() == nil {
+		e.cache.mu.Lock()
+		e.cache.cert[key] = certEntry{at: time.Now(), cert: cert}
+		e.cache.mu.Unlock()
+	}
+	return cert, outHTTP
 }
 
 func probeForumHTTPWithClient(ctx context.Context, client *http.Client, origin string, spec forumProbeSpec) HTTPProbeResult {

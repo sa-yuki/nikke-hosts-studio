@@ -42,6 +42,7 @@ function wrapBridge(b) {
     testDNS: make('TestDNS'),
     testDOH: make('TestDOH'),
     testIPv6Egress: make('TestIPv6Egress'),
+    checkUpdate: make('CheckUpdate'),
     openDataDir: make('OpenDataDir'),
     getDesktopState: make('GetDesktopState'),
     getProcesses: make('GetProcesses'),
@@ -50,7 +51,9 @@ function wrapBridge(b) {
     previewSharing: make('PreviewSharing'),
     startSharing: make('StartSharing'),
     updateSharing: make('UpdateSharing'),
+    testSharing: make('TestSharing'),
     stopSharing: make('StopSharing'),
+    forceQuit: make('ForceQuit'),
     previewModuleShare: make('PreviewModuleShare'),
     startModuleShare: make('StartModuleShare'),
     updateModuleShare: make('UpdateModuleShare'),
@@ -61,6 +64,19 @@ function wrapBridge(b) {
 const mobilePending = new Map();
 const mobileListeners = new Map();
 let mobileSeq = 0;
+
+// 防止原生侧异常未回包时永久挂起 Promise（如 BusyOverlay 锁死）。
+// 扫描/体检/DNS 探测/VPN 授权等待耗时较长，给予宽松超时；普通读写与状态查询 20 秒超时。
+const MOBILE_CALL_TIMEOUT_MS = 20_000;
+const MOBILE_LONG_CALL_TIMEOUT_MS = 5 * 60_000;
+const MOBILE_LONG_METHODS = new Set([
+  'Scan',
+  'CheckDefaults',
+  'TestDNS',
+  'TestDOH',
+  'TestIPv6Egress',
+  'StartAccel',
+]);
 
 function dispatchMobileEvent(event, dataJSON) {
   const listeners = mobileListeners.get(event);
@@ -81,6 +97,7 @@ function installMobileHooks() {
       const pending = mobilePending.get(id);
       if (!pending) return;
       mobilePending.delete(id);
+      if (pending.timer) clearTimeout(pending.timer);
       if (errorMessage) { pending.reject(new Error(String(errorMessage))); return; }
       pending.resolve(typeof payloadJSON === 'string' ? payloadJSON : '');
     },
@@ -101,10 +118,17 @@ function callMobile(method, payload) {
   else if (payload !== undefined && payload !== null) reqJSON = JSON.stringify(payload);
   return new Promise((resolve, reject) => {
     const id = ++mobileSeq;
-    mobilePending.set(id, { resolve, reject });
+    const timeoutMs = MOBILE_LONG_METHODS.has(method) ? MOBILE_LONG_CALL_TIMEOUT_MS : MOBILE_CALL_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      if (!mobilePending.delete(id)) return;
+      reject(new Error(`原生调用超时（${method}）`));
+    }, timeoutMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    mobilePending.set(id, { resolve, reject, timer });
     try {
       nativeBridge.invoke(id, method, reqJSON);
     } catch (err) {
+      clearTimeout(timer);
       mobilePending.delete(id);
       reject(normalizeError(err));
     }
@@ -127,6 +151,7 @@ function wrapMobileBridge() {
       const res = await callMobile('TestIPv6Egress', '');
       return typeof res === 'boolean' ? res : !!(res && res.ipv6);
     },
+    checkUpdate: () => callMobile('CheckUpdate', ''),
     getMobileState: () => callMobile('GetMobileState', ''),
     startAccel: (entries, mode) => callMobile('StartAccel', mode === undefined ? { entries: entries ?? [] } : { entries: entries ?? [], mode }),
     stopAccel: () => callMobile('StopAccel', {}),
@@ -167,9 +192,9 @@ function createLazyDemoProxy() {
   const methods = [
     'getState', 'scan', 'cancel', 'saveMode', 'apply', 'previewBackup', 'restore',
     'clearHosts', 'checkDefaults', 'applyMapping', 'addV6Seed', 'removeV6Seed',
-    'setSpeedPath', 'testDNS', 'testDOH', 'testIPv6Egress', 'openDataDir',
+    'setSpeedPath', 'testDNS', 'testDOH', 'testIPv6Egress', 'checkUpdate', 'openDataDir',
     'getDesktopState', 'getProcesses', 'startMonitor', 'stopMonitor',
-    'previewSharing', 'startSharing', 'updateSharing', 'stopSharing',
+    'previewSharing', 'startSharing', 'updateSharing', 'testSharing', 'stopSharing', 'forceQuit',
     'previewModuleShare', 'startModuleShare', 'updateModuleShare', 'stopModuleShare',
     'getMobileState', 'startAccel', 'stopAccel', 'applyRules',
     'getRuleHistory', 'rollbackRules', 'getDnsLog', 'openVpnSettings', 'setDnsMode',

@@ -102,6 +102,13 @@ class RuleStore(private val filesDir: File) {
         }
     }
 
+    /** 仅统计历史快照数量（不读文件内容，避免高频状态轮询反复解析 JSON）。 */
+    fun historyCount(): Int {
+        synchronized(STORE_LOCK) {
+            return snapshotFiles()?.size ?: 0
+        }
+    }
+
     /** 列出历史快照（新的在前）。 */
     fun history(): List<JSONObject> {
         synchronized(STORE_LOCK) {
@@ -217,7 +224,7 @@ class RuleStore(private val filesDir: File) {
     private fun writeSnapshot(set: RuleSet): String {
         if (!historyDir.exists()) historyDir.mkdirs()
         val id = nextSnapshotId()
-        File(historyDir, "$id.json").writeText(ruleSetToJson(set).toString(2) + "\n", Charsets.UTF_8)
+        atomicWriteText(File(historyDir, "$id.json"), ruleSetToJson(set).toString(2) + "\n")
         pruneHistory()
         return id
     }
@@ -247,27 +254,12 @@ class RuleStore(private val filesDir: File) {
     }
 
     private fun parseRuleSet(obj: JSONObject): RuleSet {
-        val rules = ArrayList<Rule>()
         val arr = obj.optJSONArray("rules") ?: JSONArray()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val domain = normalizeDomain(o.optString("domain", ""))
-            if (!isValidDomain(domain)) continue
-            val ips = ArrayList<String>()
-            val ipArr = o.optJSONArray("ips") ?: JSONArray()
-            for (j in 0 until ipArr.length()) {
-                val ip = ipArr.optString(j, "").trim()
-                if (isValidIp(ip) && ip !in ips) ips.add(ip)
-            }
-            if (ips.isEmpty()) continue
-            val ttl = o.optInt("ttl", DEFAULT_TTL).coerceIn(1, MAX_TTL)
-            rules.add(Rule(domain, ips, ttl))
-        }
         return RuleSet(
             version = obj.optInt("version", SCHEMA_VERSION),
             generatedAt = obj.optString("generatedAt", ""),
             mode = normalizeMode(obj.optString("mode", "auto")),
-            rules = rules,
+            rules = parseRulesArray(arr),
         )
     }
 

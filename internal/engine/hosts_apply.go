@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,26 +211,117 @@ func (e *Engine) recommendedText() string {
 
 // ---------- 提权子进程入口（--apply / --restore） ----------
 
+// pathWithinDir 校验 target 严格位于 baseDir 目录下（不包含目录本身且不越界）。
+func pathWithinDir(baseDir, target string) (string, error) {
+	if strings.TrimSpace(baseDir) == "" || strings.TrimSpace(target) == "" {
+		return "", errors.New("路径为空")
+	}
+	baseAbs, err := filepath.Abs(filepath.Clean(baseDir))
+	if err != nil {
+		return "", err
+	}
+	targetAbs, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("路径超出允许目录: %s", target)
+	}
+	return targetAbs, nil
+}
+
+// validateBackupPath 校验恢复源路径必须严格位于 backup 目录内且为 .bak 文件。
+func (e *Engine) validateBackupPath(src string) (string, error) {
+	clean, err := pathWithinDir(e.paths.BackupDir, src)
+	if err != nil {
+		return "", fmt.Errorf("无效的备份路径: %w", err)
+	}
+	if !strings.HasSuffix(strings.ToLower(filepath.Base(clean)), ".bak") {
+		return "", fmt.Errorf("无效的备份路径: 仅允许 .bak 文件")
+	}
+	return clean, nil
+}
+
+// validateMappingPath 校验映射源路径必须严格位于数据目录内。
+func (e *Engine) validateMappingPath(src string) (string, error) {
+	clean, err := pathWithinDir(e.paths.Base, src)
+	if err != nil {
+		return "", fmt.Errorf("无效的映射路径: %w", err)
+	}
+	return clean, nil
+}
+
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	aa, err1 := filepath.Abs(filepath.Clean(a))
+	bb, err2 := filepath.Abs(filepath.Clean(b))
+	if err1 != nil || err2 != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return strings.EqualFold(aa, bb)
+}
+
 // RunChildMode 检查命令行参数，若为提权子进程模式则执行并返回 handled=true。
 func (e *Engine) RunChildMode(args []string) bool {
 	for i, a := range args {
 		if a == "--apply" && i+1 < len(args) {
+			argPath := args[i+1]
+			if samePath(argPath, e.paths.PendingFile) {
+				defer os.Remove(argPath)
+			}
 			var p struct {
 				File string `json:"file"`
 			}
-			if raw, err := os.ReadFile(args[i+1]); err == nil && json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &p) == nil && p.File != "" {
-				if mapping, err := ParseMappingFile(p.File); err == nil {
-					e.applyHosts(mapping)
-				}
+			raw, err := os.ReadFile(argPath)
+			if err != nil {
+				e.appendApplyLog([]string{fmt.Sprintf("读取提权任务失败: %v", err)})
+				return true
 			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &p); err != nil || p.File == "" {
+				e.appendApplyLog([]string{"读取提权任务失败: 映射参数无效"})
+				return true
+			}
+			cleanFile, err := e.validateMappingPath(p.File)
+			if err != nil {
+				e.appendApplyLog([]string{err.Error()})
+				return true
+			}
+			if samePath(cleanFile, e.paths.DefaultMapFile) {
+				defer os.Remove(cleanFile)
+			}
+			mapping, err := ParseMappingFile(cleanFile)
+			if err != nil {
+				e.appendApplyLog([]string{fmt.Sprintf("读取映射失败: %v", err)})
+				return true
+			}
+			e.applyHosts(mapping)
 			return true
 		}
 		if a == "--restore" && i+1 < len(args) {
+			argPath := args[i+1]
+			if samePath(argPath, e.paths.RestoreFile) {
+				defer os.Remove(argPath)
+			}
 			var p struct {
 				Restore string `json:"restore"`
 			}
-			if raw, err := os.ReadFile(args[i+1]); err == nil && json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &p) == nil && p.Restore != "" {
-				_ = e.doRestore(p.Restore)
+			raw, err := os.ReadFile(argPath)
+			if err != nil {
+				e.appendApplyLog([]string{fmt.Sprintf("恢复 hosts 失败: 读取提权任务失败: %v", err)})
+				return true
+			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &p); err != nil || p.Restore == "" {
+				e.appendApplyLog([]string{"恢复 hosts 失败: 备份参数无效"})
+				return true
+			}
+			if err := e.doRestore(p.Restore); err != nil {
+				e.appendApplyLog([]string{fmt.Sprintf("恢复 hosts 失败: %v", err)})
 			}
 			return true
 		}
@@ -243,13 +335,47 @@ func (e *Engine) RunChildMode(args []string) bool {
 
 // ---------- 写入 hosts ----------
 
+const (
+	maxHostsBackups   = 30
+	maxApplyLogBytes  = 256 * 1024
+	keepApplyLogLines = 600
+)
+
+func (e *Engine) pruneOldBackups() {
+	backups := e.Backups()
+	if len(backups) <= maxHostsBackups {
+		return
+	}
+	for _, b := range backups[maxHostsBackups:] {
+		_ = os.Remove(b.Path)
+	}
+}
+
+func (e *Engine) trimApplyLogIfNeeded() {
+	st, err := os.Stat(e.paths.ApplyLog)
+	if err != nil || st.Size() < maxApplyLogBytes {
+		return
+	}
+	raw, err := os.ReadFile(e.paths.ApplyLog)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(strings.ReplaceAll(strings.TrimRight(string(raw), "\r\n"), "\r\n", "\n"), "\n")
+	if len(lines) <= keepApplyLogLines {
+		return
+	}
+	kept := strings.Join(lines[len(lines)-keepApplyLogLines:], "\n") + "\n"
+	_ = os.WriteFile(e.paths.ApplyLog, []byte(kept), 0o644)
+}
+
 func (e *Engine) appendApplyLog(msgs []string) {
 	f, err := os.OpenFile(e.paths.ApplyLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
 	}
-	defer f.Close()
 	_, _ = fmt.Fprintf(f, "\n=== %s ===\n%s\n", time.Now().Format("2006-01-02 15:04:05"), strings.Join(msgs, "\n"))
+	_ = f.Close()
+	e.trimApplyLogIfNeeded()
 }
 
 func (e *Engine) flushDNS() {
@@ -282,6 +408,19 @@ func (e *Engine) lookupHost(domain string) ([]string, error) {
 
 // applyHosts 备份 -> 按映射替换/清理/追加 -> 刷 DNS。由管理员子进程或已提权的界面调用。
 func (e *Engine) applyHosts(mapping [][2]string) []string {
+	msgs, _ := e.applyHostsResult(mapping)
+	return msgs
+}
+
+func decodeHostsBytes(raw []byte) (string, bool) {
+	bom := bytes.HasPrefix(raw, hostsBOM)
+	if bom {
+		raw = raw[len(hostsBOM):]
+	}
+	return string(raw), bom
+}
+
+func (e *Engine) applyHostsResult(mapping [][2]string) ([]string, bool) {
 	msgs := []string{}
 	emit := func(format string, args ...any) {
 		line := fmt.Sprintf(format, args...)
@@ -322,28 +461,35 @@ func (e *Engine) applyHosts(mapping [][2]string) []string {
 	if len(desired) == 0 {
 		emit("映射为空，未做任何修改")
 		e.appendApplyLog(msgs)
-		return msgs
+		return msgs, true
 	}
-	if _, err := os.Stat(e.paths.Hosts); err != nil {
-		emit("找不到 hosts 文件")
+	raw, err := os.ReadFile(e.paths.Hosts)
+	if err != nil {
+		if os.IsNotExist(err) {
+			emit("找不到 hosts 文件")
+		} else {
+			emit("读取 hosts 失败: %v", err)
+		}
 		e.appendApplyLog(msgs)
-		return msgs
+		return msgs, false
 	}
-	_ = os.MkdirAll(e.paths.BackupDir, 0o755)
+	if err := os.MkdirAll(e.paths.BackupDir, 0o755); err != nil {
+		emit("创建备份目录失败，未写入: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, false
+	}
 	now := time.Now()
 	stamp := now.Format("20060102-150405") + fmt.Sprintf("-%06d", now.Nanosecond()/1000%1000000)
 	bak := filepath.Join(e.paths.BackupDir, "hosts-"+stamp+".bak")
-	if raw, err := os.ReadFile(e.paths.Hosts); err == nil {
-		_ = os.WriteFile(bak, raw, 0o644)
+	if err := os.WriteFile(bak, raw, 0o644); err != nil {
+		emit("备份 hosts 失败，未写入: %v", err)
+		e.appendApplyLog(msgs)
+		return msgs, false
 	}
+	e.pruneOldBackups()
 	emit("已备份: %s", bak)
 
-	text, bom, err := ReadHostsFile(e.paths.Hosts)
-	if err != nil {
-		emit("读取 hosts 失败: %v", err)
-		e.appendApplyLog(msgs)
-		return msgs
-	}
+	text, bom := decodeHostsBytes(raw)
 	lines := splitHostsLines(text)
 
 	outLines := []string{}
@@ -458,12 +604,12 @@ func (e *Engine) applyHosts(mapping [][2]string) []string {
 	if len(changed) == 0 && len(added) == 0 && len(dropped) == 0 && len(normalized) == 0 {
 		emit("没有需要修改的条目（当前 hosts 已与推荐一致）")
 		e.appendApplyLog(msgs)
-		return msgs
+		return msgs, true
 	}
 	if err := WriteHostsFile(e.paths.Hosts, outLines, bom); err != nil {
 		emit("写入 hosts 失败: %v", err)
 		e.appendApplyLog(msgs)
-		return msgs
+		return msgs, false
 	}
 	emit("完成：替换 %d 条，删除 %d 条，新增 %d 条，规范 %d 条", len(changed), len(dropped), len(added), len(normalized))
 	for _, c := range changed {
@@ -504,25 +650,25 @@ func (e *Engine) applyHosts(mapping [][2]string) []string {
 		emit("  %-28s -> %s  %s", domain, shown, status)
 	}
 	e.appendApplyLog(msgs)
-	return msgs
+	return msgs, true
 }
 
 func (e *Engine) doRestore(src string) error {
-	raw, err := os.ReadFile(src)
+	cleanSrc, err := e.validateBackupPath(src)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(e.paths.Hosts, raw, 0o644); err != nil {
+	raw, err := os.ReadFile(cleanSrc)
+	if err != nil {
+		return err
+	}
+	if err := writeRawHostsFile(e.paths.Hosts, raw); err != nil {
 		return err
 	}
 	e.flushDNS()
-	msg := fmt.Sprintf("已恢复: %s\n已刷新 DNS 缓存", src)
+	msg := fmt.Sprintf("已恢复: %s\n已刷新 DNS 缓存", cleanSrc)
 	e.logf("%s", msg)
-	f, ferr := os.OpenFile(e.paths.ApplyLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if ferr == nil {
-		defer f.Close()
-		_, _ = fmt.Fprintf(f, "\n=== %s ===\n%s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
-	}
+	e.appendApplyLog([]string{msg})
 	return nil
 }
 
@@ -547,29 +693,28 @@ func hostsHasNikkeLines(text string) bool {
 // clearHosts 备份 -> 移除所有 NIKKE 相关记录（多域名行保留其它域名）-> 刷 DNS。
 // 由管理员子进程或已提权的界面调用，返回日志与实际移除的记录条数。
 func (e *Engine) clearHosts() ([]string, int) {
+	msgs, removed, _ := e.clearHostsResult()
+	return msgs, removed
+}
+
+func (e *Engine) clearHostsResult() ([]string, int, bool) {
 	msgs := []string{}
 	emit := func(format string, args ...any) {
 		line := fmt.Sprintf(format, args...)
 		msgs = append(msgs, line)
 		e.logf("%s", line)
 	}
-	if _, err := os.Stat(e.paths.Hosts); err != nil {
-		emit("找不到 hosts 文件")
-		e.appendApplyLog(msgs)
-		return msgs, 0
-	}
 	raw, err := os.ReadFile(e.paths.Hosts)
 	if err != nil {
-		emit("读取 hosts 失败: %v", err)
+		if os.IsNotExist(err) {
+			emit("找不到 hosts 文件")
+		} else {
+			emit("读取 hosts 失败: %v", err)
+		}
 		e.appendApplyLog(msgs)
-		return msgs, 0
+		return msgs, 0, false
 	}
-	text, bom, err := ReadHostsFile(e.paths.Hosts)
-	if err != nil {
-		emit("读取 hosts 失败: %v", err)
-		e.appendApplyLog(msgs)
-		return msgs, 0
-	}
+	text, bom := decodeHostsBytes(raw)
 	lines := splitHostsLines(text)
 	outLines := make([]string, 0, len(lines))
 	type pair struct{ domain, ip string }
@@ -612,13 +757,13 @@ func (e *Engine) clearHosts() ([]string, int) {
 	if len(removed) == 0 {
 		emit("hosts 中没有 NIKKE 相关记录，未做任何修改")
 		e.appendApplyLog(msgs)
-		return msgs, 0
+		return msgs, 0, true
 	}
 	// 清空前先完整备份 hosts。
 	if err := os.MkdirAll(e.paths.BackupDir, 0o755); err != nil {
 		emit("创建备份目录失败，未清空: %v", err)
 		e.appendApplyLog(msgs)
-		return msgs, 0
+		return msgs, 0, false
 	}
 	now := time.Now()
 	stamp := now.Format("20060102-150405") + fmt.Sprintf("-%06d", now.Nanosecond()/1000%1000000)
@@ -626,13 +771,14 @@ func (e *Engine) clearHosts() ([]string, int) {
 	if err := os.WriteFile(bak, raw, 0o644); err != nil {
 		emit("备份 hosts 失败，未清空: %v", err)
 		e.appendApplyLog(msgs)
-		return msgs, 0
+		return msgs, 0, false
 	}
+	e.pruneOldBackups()
 	emit("已备份: %s", bak)
 	if err := WriteHostsFile(e.paths.Hosts, outLines, bom); err != nil {
 		emit("写入 hosts 失败: %v", err)
 		e.appendApplyLog(msgs)
-		return msgs, 0
+		return msgs, 0, false
 	}
 	domains := map[string]bool{}
 	for _, r := range removed {
@@ -645,7 +791,7 @@ func (e *Engine) clearHosts() ([]string, int) {
 	e.flushDNS()
 	emit("已刷新 DNS 缓存")
 	e.appendApplyLog(msgs)
-	return msgs, len(removed)
+	return msgs, len(removed), true
 }
 
 // ClearHosts 一键清空 hosts 中所有 NIKKE 相关记录（清空前自动备份，必要时提权）。
@@ -654,7 +800,6 @@ func (e *Engine) ClearHosts() (*ActionResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = ctx
 	defer done()
 	text, _, rerr := ReadHostsFile(e.paths.Hosts)
 	if rerr != nil {
@@ -667,7 +812,10 @@ func (e *Engine) ClearHosts() (*ActionResult, error) {
 		return &ActionResult{OK: true, Message: "hosts 中没有需要清空的 NIKKE 配置", Log: []string{"hosts 中没有 NIKKE 相关记录，未做任何修改"}}, nil
 	}
 	if IsAdmin() {
-		msgs, removed := e.clearHosts()
+		msgs, removed, ok := e.clearHostsResult()
+		if !ok {
+			return &ActionResult{OK: false, Message: firstApplyLogError(msgs, "清空 hosts 失败，请查看日志"), Log: msgs}, nil
+		}
 		if removed == 0 {
 			return &ActionResult{OK: true, Message: "hosts 中没有需要清空的 NIKKE 配置", Log: msgs}, nil
 		}
@@ -688,8 +836,16 @@ func (e *Engine) ClearHosts() (*ActionResult, error) {
 		return &ActionResult{Message: fmt.Sprintf("发起提权失败（返回码 %d），没有清空。", ret)}, nil
 	}
 	e.logf("已发起提权，等待清空结果（最多 25 秒）...")
-	if e.waitForLog(prev, 25*time.Second) {
+	got, cancelled := e.waitForLogContext(ctx, prev, 25*time.Second)
+	if cancelled {
+		return &ActionResult{Cancelled: true, Message: "已取消等待清空结果。"}, nil
+	}
+	if got {
+		appended := e.readAppendedApplyLog(prev)
 		log := e.TailApplyLog(40)
+		if errLine, failed := applyLogHasError(appended); failed {
+			return &ActionResult{OK: false, Message: errLine, Log: log}, nil
+		}
 		return &ActionResult{OK: true, Message: "已清空 hosts 中的 NIKKE 配置并刷新 DNS 缓存", Log: log}, nil
 	}
 	return &ActionResult{Message: "没等到清空结果，可能 UAC 窗口被取消或还没点确认。可以用刷新查看当前 hosts 有没有变化。"}, nil
@@ -725,48 +881,133 @@ func (e *Engine) TailApplyLog(n int) []string {
 	return lines
 }
 
-func (e *Engine) waitForLog(prev int64, seconds time.Duration) bool {
-	deadline := time.Now().Add(seconds)
-	for time.Now().Before(deadline) {
-		if st, err := os.Stat(e.paths.ApplyLog); err == nil && st.Size() > prev {
-			return true
-		}
-		time.Sleep(400 * time.Millisecond)
+func (e *Engine) readAppendedApplyLog(prev int64) []string {
+	raw, err := os.ReadFile(e.paths.ApplyLog)
+	if err != nil {
+		return nil
 	}
-	return false
+	if prev > 0 && int64(len(raw)) > prev {
+		raw = raw[prev:]
+	}
+	text := strings.ReplaceAll(strings.TrimSpace(string(raw)), "\r\n", "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+func applyLogHasError(lines []string) (string, bool) {
+	failPrefixes := []string{
+		"找不到 hosts 文件",
+		"读取 hosts 失败",
+		"创建备份目录失败",
+		"备份 hosts 失败",
+		"写入 hosts 失败",
+		"恢复 hosts 失败",
+		"读取提权任务失败",
+		"读取映射失败",
+		"无效的备份路径",
+		"无效的映射路径",
+	}
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		for _, prefix := range failPrefixes {
+			if strings.HasPrefix(line, prefix) {
+				return line, true
+			}
+		}
+	}
+	return "", false
+}
+
+func firstApplyLogError(lines []string, fallback string) string {
+	if line, ok := applyLogHasError(lines); ok {
+		return line
+	}
+	return fallback
+}
+
+func (e *Engine) waitForLog(prev int64, seconds time.Duration) bool {
+	got, _ := e.waitForLogContext(context.Background(), prev, seconds)
+	return got
+}
+
+func (e *Engine) waitForLogContext(ctx context.Context, prev int64, timeout time.Duration) (got bool, cancelled bool) {
+	if st, err := os.Stat(e.paths.ApplyLog); err == nil && st.Size() > prev {
+		return true, false
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false, true
+		case <-timer.C:
+			return false, false
+		case <-ticker.C:
+			if st, err := os.Stat(e.paths.ApplyLog); err == nil && st.Size() > prev {
+				return true, false
+			}
+		}
+	}
 }
 
 // DoApplyFile 请求提权写入 file 指定的映射，并回读日志报告结果。
 func (e *Engine) DoApplyFile(filePath string) (*ActionResult, error) {
-	payloadBytes, _ := json.Marshal(map[string]string{"file": filePath})
-	if err := os.WriteFile(e.paths.PendingFile, payloadBytes, 0o644); err != nil {
-		return nil, fmt.Errorf("写入临时文件失败: %w", err)
+	return e.doApplyFileContext(context.Background(), filePath)
+}
+
+func (e *Engine) doApplyFileContext(ctx context.Context, filePath string) (*ActionResult, error) {
+	cleanFile, err := e.validateMappingPath(filePath)
+	if err != nil {
+		return nil, err
 	}
 	if IsAdmin() {
-		mapping, err := ParseMappingFile(filePath)
+		mapping, err := ParseMappingFile(cleanFile)
 		if err != nil {
 			return nil, fmt.Errorf("读取映射失败: %w", err)
 		}
-		msgs := e.applyHosts(mapping)
+		msgs, ok := e.applyHostsResult(mapping)
+		if !ok {
+			return &ActionResult{OK: false, Message: firstApplyLogError(msgs, "写入 hosts 失败，请查看日志"), Log: msgs}, nil
+		}
 		return &ActionResult{OK: true, Message: "请核对写入日志和当前记录", Log: msgs}, nil
+	}
+	payloadBytes, _ := json.Marshal(map[string]string{"file": cleanFile})
+	if err := os.WriteFile(e.paths.PendingFile, payloadBytes, 0o644); err != nil {
+		return nil, fmt.Errorf("写入临时文件失败: %w", err)
 	}
 	prev := e.logSize()
 	e.logf("即将弹出 Windows 的『用户账户控制』窗口，请点【是】。")
 	ret, err := e.runElevated([]string{"--apply", e.paths.PendingFile})
 	if err != nil {
+		_ = os.Remove(e.paths.PendingFile)
 		return nil, err
 	}
 	switch {
 	case ret == 1223:
+		_ = os.Remove(e.paths.PendingFile)
 		return &ActionResult{Cancelled: true, Message: "你取消了授权，没有写入。"}, nil
 	case ret == 5:
+		_ = os.Remove(e.paths.PendingFile)
 		return &ActionResult{Cancelled: true, Message: "系统拒绝了提权请求，没有写入。可以在 UAC 窗口出现时选择『是』后重试。"}, nil
 	case ret <= 32:
+		_ = os.Remove(e.paths.PendingFile)
 		return &ActionResult{Message: fmt.Sprintf("发起提权失败（返回码 %d），没有写入。", ret)}, nil
 	}
 	e.logf("已发起提权，等待写入结果（最多 25 秒）...")
-	if e.waitForLog(prev, 25*time.Second) {
+	got, cancelled := e.waitForLogContext(ctx, prev, 25*time.Second)
+	if cancelled {
+		return &ActionResult{Cancelled: true, Message: "已取消等待写入结果。"}, nil
+	}
+	if got {
+		appended := e.readAppendedApplyLog(prev)
 		log := e.TailApplyLog(40)
+		if errLine, failed := applyLogHasError(appended); failed {
+			return &ActionResult{OK: false, Message: errLine, Log: log}, nil
+		}
 		return &ActionResult{OK: true, Message: "请核对写入日志和当前记录", Log: log}, nil
 	}
 	return &ActionResult{Message: "没等到写入结果，可能 UAC 窗口被取消或还没点确认。可以用刷新查看当前 hosts 有没有变化。"}, nil
@@ -774,31 +1015,51 @@ func (e *Engine) DoApplyFile(filePath string) (*ActionResult, error) {
 
 // DoRestoreFile 请求提权从备份恢复 hosts。
 func (e *Engine) DoRestoreFile(src string) (*ActionResult, error) {
-	payloadBytes, _ := json.Marshal(map[string]string{"restore": src})
-	if err := os.WriteFile(e.paths.RestoreFile, payloadBytes, 0o644); err != nil {
-		return nil, fmt.Errorf("写入临时文件失败: %w", err)
+	return e.doRestoreFileContext(context.Background(), src)
+}
+
+func (e *Engine) doRestoreFileContext(ctx context.Context, src string) (*ActionResult, error) {
+	cleanSrc, err := e.validateBackupPath(src)
+	if err != nil {
+		return nil, err
 	}
 	if IsAdmin() {
-		if err := e.doRestore(src); err != nil {
+		if err := e.doRestore(cleanSrc); err != nil {
 			return nil, err
 		}
 		return &ActionResult{OK: true, Message: "请核对恢复日志和当前记录", Log: e.TailApplyLog(20)}, nil
+	}
+	payloadBytes, _ := json.Marshal(map[string]string{"restore": cleanSrc})
+	if err := os.WriteFile(e.paths.RestoreFile, payloadBytes, 0o644); err != nil {
+		return nil, fmt.Errorf("写入临时文件失败: %w", err)
 	}
 	prev := e.logSize()
 	e.logf("即将弹出『用户账户控制』窗口，请点【是】。")
 	ret, err := e.runElevated([]string{"--restore", e.paths.RestoreFile})
 	if err != nil {
+		_ = os.Remove(e.paths.RestoreFile)
 		return nil, err
 	}
 	if ret == 5 || ret == 1223 {
+		_ = os.Remove(e.paths.RestoreFile)
 		return &ActionResult{Cancelled: true, Message: "提权被拒绝或取消，没有恢复。"}, nil
 	}
 	if ret <= 32 {
+		_ = os.Remove(e.paths.RestoreFile)
 		return &ActionResult{Message: fmt.Sprintf("发起提权失败（返回码 %d）。", ret)}, nil
 	}
 	e.logf("已发起提权，等待恢复结果（最多 25 秒）...")
-	if e.waitForLog(prev, 25*time.Second) {
-		return &ActionResult{OK: true, Message: "请核对恢复日志和当前记录", Log: e.TailApplyLog(20)}, nil
+	got, cancelled := e.waitForLogContext(ctx, prev, 25*time.Second)
+	if cancelled {
+		return &ActionResult{Cancelled: true, Message: "已取消等待恢复结果。"}, nil
+	}
+	if got {
+		appended := e.readAppendedApplyLog(prev)
+		log := e.TailApplyLog(20)
+		if errLine, failed := applyLogHasError(appended); failed {
+			return &ActionResult{OK: false, Message: errLine, Log: log}, nil
+		}
+		return &ActionResult{OK: true, Message: "请核对恢复日志和当前记录", Log: log}, nil
 	}
 	return &ActionResult{Message: "没等到结果，可能 UAC 被取消了。"}, nil
 }
@@ -821,7 +1082,6 @@ func (e *Engine) Apply(entries []Entry) (*ActionResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = ctx
 	defer done()
 	if _, err := ParseMappingFile(e.paths.Recommended); err != nil {
 		return nil, errors.New("还没有生成过推荐配置，请先运行一次检测")
@@ -830,7 +1090,7 @@ func (e *Engine) Apply(entries []Entry) (*ActionResult, error) {
 	if len(current) == 0 || !entriesEqual(current, entries) {
 		return nil, errors.New("推荐清单已变化，请刷新后重新确认")
 	}
-	return e.DoApplyFile(e.paths.Recommended)
+	return e.doApplyFileContext(ctx, e.paths.Recommended)
 }
 
 // Restore 从指定备份恢复 hosts（只允许 backup 目录下的 .bak 文件）。
@@ -839,7 +1099,6 @@ func (e *Engine) Restore(backupName string) (*ActionResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = ctx
 	defer done()
 	found := ""
 	for _, b := range e.Backups() {
@@ -851,7 +1110,7 @@ func (e *Engine) Restore(backupName string) (*ActionResult, error) {
 	if found == "" {
 		return nil, errors.New("备份不存在，请刷新")
 	}
-	return e.DoRestoreFile(found)
+	return e.doRestoreFileContext(ctx, found)
 }
 
 // ApplyMapping 把若干条 (域名, IP) 写入 hosts（默认地址体检补入缺失项时使用）。
@@ -860,7 +1119,6 @@ func (e *Engine) ApplyMapping(entries []Entry) (*ActionResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = ctx
 	defer done()
 	lines := []string{}
 	for _, en := range entries {
@@ -877,5 +1135,9 @@ func (e *Engine) ApplyMapping(entries []Entry) (*ActionResult, error) {
 	if err := os.WriteFile(e.paths.DefaultMapFile, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		return nil, err
 	}
-	return e.DoApplyFile(e.paths.DefaultMapFile)
+	res, err := e.doApplyFileContext(ctx, e.paths.DefaultMapFile)
+	if IsAdmin() {
+		_ = os.Remove(e.paths.DefaultMapFile)
+	}
+	return res, err
 }

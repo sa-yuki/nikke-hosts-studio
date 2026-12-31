@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
 import { isDemo, isMobile } from '@/shared/api';
+import { desktopStore } from '../stores/desktopStore';
 
 const show = !isDemo && !isMobile;
 const maximised = ref(false);
 
 function rt() {
-  return (typeof window !== 'undefined'
-    ? (window as unknown as { runtime?: Record<string, (...args: unknown[]) => unknown> }).runtime
-    : null) || null;
+  return (typeof window !== 'undefined' ? window.runtime : null) || null;
 }
 
 async function syncMax() {
@@ -24,7 +23,7 @@ function toggleMax() {
   rt()?.WindowToggleMaximise?.();
   setTimeout(syncMax, 80);
 }
-function closeWin() { rt()?.Quit?.(); }
+function closeWin() { desktopStore.requestCloseApp(); }
 
 onMounted(() => {
   if (!show) return;

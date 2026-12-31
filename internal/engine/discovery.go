@@ -293,11 +293,13 @@ func (e *Engine) edgeoneV6PoolContext(ctx context.Context) []string {
 	donorIPs := make([][]string, len(EdgeOneV6Donors))
 	parallelForCtx(ctx, len(EdgeOneV6Donors), len(EdgeOneV6Donors), func(i int) {
 		donor := EdgeOneV6Donors[i]
-		// 同一探针域名并行询问全部境外 DNS，取最先返回的非空结果，不再逐个串行等超时。
+		// 同一探针域名并行询问全部境外 DNS，取最先返回的非空结果并立即取消其余竞速查询。
+		raceCtx, raceCancel := context.WithCancel(ctx)
+		defer raceCancel()
 		ch := make(chan []string, len(EdgeOneDNSServers))
 		for _, server := range EdgeOneDNSServers {
 			go func(server string) {
-				got, ok := dnsQueryContext(ctx, server, donor, 28, 0)
+				got, ok := dnsQueryContext(raceCtx, server, donor, 28, 0)
 				if ok && len(got) > 0 {
 					ch <- got
 					return
@@ -315,6 +317,7 @@ func (e *Engine) edgeoneV6PoolContext(ctx context.Context) []string {
 					ips = ips[:3]
 				}
 				donorIPs[i] = ips
+				raceCancel()
 				return
 			case <-ctx.Done():
 				return

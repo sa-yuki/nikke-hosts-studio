@@ -11,8 +11,8 @@ android {
         applicationId = "com.sayuki.nikkehosts"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.4.2"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 10
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.4.2"
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -29,7 +29,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
@@ -56,7 +61,19 @@ val syncFrontendAssets by tasks.registering(Sync::class) {
     }
     from(distDir) {
         into("frontend")
-        exclude(".gitkeep", "index.html", "assets/main-*.js", "assets/main-*.css", "assets/demo-mock-*.js")
+        exclude(
+            ".gitkeep",
+            "index.html",
+            "assets/main-*.js",
+            "assets/main-*.css",
+            "assets/demo-mock-*.js",
+            "assets/vendor-qrcode-*.js",
+            "assets/NetworkWorkspace-*.js",
+            "assets/RulesHostsWorkspace-*.js",
+            "assets/DiagnosticsWorkspace-*.js",
+            "assets/SettingsWorkspace-*.js",
+            "assets/ScanConfigDrawer-*.js",
+        )
     }
     into(layout.buildDirectory.dir("generated/frontendAssets"))
 }

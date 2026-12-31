@@ -142,6 +142,22 @@ function handlePower() {
         <span class="text-[12px]">当前安装包未启用本地 VPN 服务；检测、推荐清单与规则管理仍可正常使用。</span>
       </div>
     </div>
+    <div v-if="vpn.privateDnsActive" class="ui-banner warn">
+      <AppIcon name="alert" :size="16" class="mt-0.5" />
+      <div>
+        <b class="block">检测到系统已开启「私人 DNS」</b>
+        <span class="text-[12px]">
+          Android 加密私人 DNS<template v-if="vpn.privateDnsServer">（{{ vpn.privateDnsServer }}）</template>可能绕过本地加速规则；如未命中，请到系统网络设置暂时关闭私人 DNS。
+        </span>
+      </div>
+    </div>
+    <div v-if="running && vpn.ignoringBatteryOptimizations === false" class="ui-banner info">
+      <AppIcon name="info" :size="16" class="mt-0.5" />
+      <div>
+        <b class="block">建议关闭本应用的后台电池优化</b>
+        <span class="text-[12px]">部分系统在锁屏后会回收 VPN 进程，在系统电池设置中设为「无限制」可保持长时间稳定加速。</span>
+      </div>
+    </div>
     <div v-if="vpn.message" class="ui-banner" :class="vpn.running ? 'info' : 'warn'">
       <AppIcon name="info" :size="16" class="mt-0.5" />
       <div>

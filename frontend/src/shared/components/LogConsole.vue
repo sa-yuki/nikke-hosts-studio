@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
 import { logClass } from '../utils/format';
 import { copyText } from '../composables/useClipboard';
+import type { LogEntry } from '../stores/engineStore';
 
 const props = withDefaults(defineProps<{
-  lines: string[];
+  lines?: string[];
+  entries?: LogEntry[];
   seq?: number;
   title?: string;
   bodyId?: string;
@@ -13,6 +15,8 @@ const props = withDefaults(defineProps<{
   emptyDesc?: string;
   emptyIcon?: 'terminal' | 'wifi' | 'pulse';
 }>(), {
+  lines: () => [],
+  entries: undefined,
   seq: undefined,
   title: 'engine · 实时日志',
   bodyId: 'log-body',
@@ -23,6 +27,7 @@ const props = withDefaults(defineProps<{
 
 const bodyEl = ref<HTMLElement | null>(null);
 const autoFollow = ref(true);
+const lineCount = computed(() => (props.entries ? props.entries.length : props.lines.length));
 
 function onBodyScroll() {
   const el = bodyEl.value;
@@ -31,9 +36,9 @@ function onBodyScroll() {
 }
 
 watch(
-  [() => props.seq, () => props.lines, () => props.lines.length],
+  [() => props.seq, () => props.entries, () => props.lines, lineCount],
   async () => {
-    if (!props.lines.length) {
+    if (!lineCount.value) {
       autoFollow.value = true;
       return;
     }
@@ -45,8 +50,11 @@ watch(
 );
 
 function handleCopy() {
-  if (!props.lines.length) return;
-  copyText(props.lines.join('\n'), '日志已复制');
+  if (!lineCount.value) return;
+  const text = props.entries
+    ? props.entries.map((entry) => entry.text).join('\n')
+    : props.lines.join('\n');
+  copyText(text, '日志已复制');
 }
 </script>
 
@@ -57,14 +65,14 @@ function handleCopy() {
         <AppIcon name="terminal" :size="14" />
         <span class="font-mono font-medium truncate" style="color: var(--ui-console-title);">{{ title }}</span>
         <span class="ui-console-chip px-1.5 py-0.5 rounded text-[11px] font-mono">
-          {{ lines.length }} 行
+          {{ lineCount }} 行
         </span>
       </div>
       <button
         type="button"
         class="ui-console-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] disabled:opacity-40 cursor-pointer border-0 transition-colors"
         data-action="copy-log"
-        :disabled="!lines.length"
+        :disabled="!lineCount"
         @click="handleCopy"
       >
         <AppIcon name="copy" :size="13" />
@@ -80,7 +88,15 @@ function handleCopy() {
       :aria-label="title"
       @scroll="onBodyScroll"
     >
-      <template v-if="lines.length">
+      <template v-if="entries && entries.length">
+        <div
+          v-for="entry in entries"
+          :key="entry.id"
+          class="log-line"
+          :class="entry.cls"
+        >{{ entry.text || ' ' }}</div>
+      </template>
+      <template v-else-if="!entries && lines.length">
         <div
           v-for="(line, idx) in lines"
           :key="idx"

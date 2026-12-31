@@ -41,7 +41,7 @@ test('share snapshot diff includes additions removals and changes', () => {
 });
 
 test('sharing UI source is explicit and contains offline recovery information', async () => {
-  const src = await readFile(new URL('../frontend/src/desktop/views/NetworkWorkspace.vue', import.meta.url), 'utf8');
+  const src = await readFile(new URL('../frontend/src/desktop/views/network/LanDnsSharePanel.vue', import.meta.url), 'utf8');
   assert.match(src, /预览并开启/);
   assert.match(src, /睡眠/);
   assert.match(src, /DHCP/);
@@ -64,6 +64,31 @@ test('demo covers independent services and stale preview rejection', async () =>
   assert.equal(s.monitor.running, false);
   await api.stopSharing();
   assert.equal((await api.getDesktopState()).sharing.running, false);
+
+  // Recommended source, custom upstream, virtual adapter preview & self-test
+  const recApi = createNetworkDemo(async () => ({
+    domains: [{ domain: entry.domain }, { domain: 'cloud.nikke-kr.com' }],
+    current: [entry],
+    entries: [{ domain: 'cloud.nikke-kr.com', ip: '43.132.85.192', family: 4 }],
+  }));
+  const recPrev = await recApi.previewSharing({ source: 'recommended', includeVirtual: true });
+  assert.equal(recPrev.source, 'recommended');
+  assert.equal(recPrev.hasRecommended, true);
+  assert.equal(recPrev.adapters.some((a) => a.virtual), true);
+  await recApi.startSharing({
+    adapterId: recPrev.adapters[0].id,
+    previewId: recPrev.snapshot.id,
+    source: 'recommended',
+    customUpstream: ['223.5.5.5', '119.29.29.29'],
+  });
+  const live = await recApi.getDesktopState();
+  assert.equal(live.sharing.source, 'recommended');
+  assert.deepEqual(live.sharing.upstream, ['223.5.5.5', '119.29.29.29']);
+  assert.ok(Array.isArray(live.sharing.recentHits) && live.sharing.recentHits.length > 0);
+  const testRes = await recApi.testSharing();
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.upstreamOk, true);
+  await recApi.stopSharing();
 });
 
 test('module share demo supports multi-client iOS formats, sources, stale rejection and independence', async () => {
@@ -135,7 +160,7 @@ test('module share demo supports multi-client iOS formats, sources, stale reject
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'shadowrocket').installUrl.startsWith('shadowrocket://install?module='));
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'stash').installUrl.startsWith('stash://install-override?url='));
   assert.ok(running.moduleShare.artifacts.find((a) => a.id === 'clash-profile').installUrl.startsWith('clash://install-config?url='));
-  const netVue = await readFile(new URL('../frontend/src/desktop/views/NetworkWorkspace.vue', import.meta.url), 'utf8');
+  const netVue = await readFile(new URL('../frontend/src/desktop/views/network/ModuleSharePanel.vue', import.meta.url), 'utf8');
   assert.match(netVue, /art\?\.id === 'clash-profile'[\s\S]*?art\.fileUrl/);
 
   await api.stopModuleShare();

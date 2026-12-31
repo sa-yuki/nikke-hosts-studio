@@ -229,6 +229,35 @@ func TestModuleHTTPServiceSecurityRoutesAndReload(t *testing.T) {
 		t.Fatalf("out-of-subnet status=%d want 403", rec.Code)
 	}
 
+	// DNS rebinding / mismatched Host header -> 403.
+	rebindRec := httptest.NewRecorder()
+	rebindReq := httptest.NewRequest(http.MethodGet, "/m/"+svc.token+"/nikke-hosts.sgmodule", nil)
+	rebindReq.RemoteAddr = "127.0.0.1:54321"
+	rebindReq.Host = "evil.example:8080"
+	svc.serveHTTP(rebindRec, rebindReq)
+	if rebindRec.Code != http.StatusForbidden {
+		t.Fatalf("mismatched Host status=%d want 403", rebindRec.Code)
+	}
+
+	// Security headers on landing page & Keep-Alive disabled.
+	secResp, err := http.Get(st.LandingURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secResp.Body.Close()
+	if secResp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing Referrer-Policy=no-referrer, got %q", secResp.Header.Get("Referrer-Policy"))
+	}
+	if secResp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing X-Frame-Options=DENY, got %q", secResp.Header.Get("X-Frame-Options"))
+	}
+	if !strings.Contains(secResp.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("CSP missing frame-ancestors 'none': %q", secResp.Header.Get("Content-Security-Policy"))
+	}
+	if !secResp.Close {
+		t.Fatalf("expected HTTP keep-alive disabled (Connection: close)")
+	}
+
 	// Hot reload updates served payload while keeping URL/port/token stable.
 	snap2 := SnapshotFromText("43.132.85.192 cloud.nikke-kr.com\n")
 	if err := svc.reload(snap2, ModuleSourceRecommended, false); err != nil {

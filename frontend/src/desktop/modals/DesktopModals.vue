@@ -41,10 +41,49 @@ const restoreTarget = computed(() => {
 // Monitor process selection local state
 const selectedPids = ref<Set<number>>(new Set());
 const processRoles = ref<Record<number, string>>({});
+const processQuery = ref('');
+
+const filteredProcesses = computed(() => {
+  if (modal.value?.type !== 'monitorProcess') return [];
+  const q = processQuery.value.trim().toLowerCase();
+  if (!q) return modal.value.processes;
+  return modal.value.processes.filter((p) =>
+    p.name.toLowerCase().includes(q)
+    || String(p.pid).includes(q)
+    || (p.path || '').toLowerCase().includes(q),
+  );
+});
 
 // Sharing adapter local state
 const selectedAdapterId = ref('');
 const selectedModuleAdapterId = ref('');
+const sharingUpstreamInput = ref('');
+
+const selectedSharingAdapter = computed(() => {
+  if (modal.value?.type !== 'sharingPreview') return null;
+  return (modal.value.preview.adapters || []).find((a) => a.id === selectedAdapterId.value) || null;
+});
+
+function isLoopbackDNS(list?: string[]): boolean {
+  if (!list?.length) return false;
+  return list.some((ip) => ip === '127.0.0.1' || ip === '::1' || ip.startsWith('127.'));
+}
+
+function adapterDnsHint(a: { dns?: string[]; private: boolean; virtual?: boolean; hasIpv6Dns?: boolean }): string {
+  const tags: string[] = [];
+  if (a.virtual) tags.push('虚拟/热点');
+  if (!a.private) {
+    tags.push('公共网络，无法共享');
+  } else if (!a.dns?.length) {
+    tags.push('无默认上游 DNS');
+  } else if (isLoopbackDNS(a.dns)) {
+    tags.push(`上游指向本机(${a.dns[0]})，请设自定义上游`);
+  } else {
+    tags.push(`专用网络 · 上游 ${a.dns.slice(0, 2).join(', ')}`);
+  }
+  if (a.hasIpv6Dns) tags.push('含 IPv6 DNS');
+  return tags.join(' · ');
+}
 
 watch(modal, (m) => {
   if (m?.type === 'monitorProcess') {
@@ -61,9 +100,16 @@ watch(modal, (m) => {
     }
     selectedPids.value = nextPids;
     processRoles.value = roles;
+    processQuery.value = '';
   } else if (m?.type === 'sharingPreview') {
-    const firstPrivate = (m.preview.adapters || []).find((a) => a.private);
-    selectedAdapterId.value = firstPrivate?.id || m.preview.adapters?.[0]?.id || '';
+    const adapters = m.preview.adapters || [];
+    const keepCurrent = adapters.some((a) => a.id === selectedAdapterId.value);
+    if (!keepCurrent) {
+      const firstReady = adapters.find((a) => a.private && a.dns?.length && !isLoopbackDNS(a.dns));
+      const firstPrivate = adapters.find((a) => a.private);
+      selectedAdapterId.value = firstReady?.id || firstPrivate?.id || adapters[0]?.id || '';
+    }
+    sharingUpstreamInput.value = desktopStore.state.sharingCustomUpstream;
   } else if (m?.type === 'moduleSharePreview') {
     const firstPrivate = (m.preview.adapters || []).find((a) => a.private);
     selectedModuleAdapterId.value = firstPrivate?.id || m.preview.adapters?.[0]?.id || '';
@@ -97,14 +143,37 @@ const moduleShareDiff = computed(() => {
   return snapshotDiff(prev, modal.value.preview.snapshot);
 });
 
+function switchSharingSource(source: 'hosts' | 'recommended') {
+  desktopStore.state.sharingCustomUpstream = sharingUpstreamInput.value;
+  desktopStore.openSharingPreview({ source });
+}
+
+function toggleSharingVirtual(ev: Event) {
+  const checked = Boolean((ev.target as HTMLInputElement)?.checked);
+  desktopStore.state.sharingCustomUpstream = sharingUpstreamInput.value;
+  desktopStore.openSharingPreview({ includeVirtual: checked });
+}
+
 function submitSharing() {
   if (modal.value?.type !== 'sharingPreview') return;
   const adapters = modal.value.preview.adapters || [];
-  if (!modal.value.running && !adapters.some((a) => a.id === selectedAdapterId.value && a.private)) {
-    pushToast('请选择可信的专用网络，或先修改 Windows 网络类别', 'warn');
-    return;
+  const hasCustom = sharingUpstreamInput.value.trim().length > 0;
+  if (!modal.value.running) {
+    const chosen = adapters.find((a) => a.id === selectedAdapterId.value);
+    if (!chosen || !chosen.private) {
+      pushToast('请选择可信的专用网络，或先修改 Windows 网络类别', 'warn');
+      return;
+    }
+    if (!hasCustom && (!chosen.dns?.length || isLoopbackDNS(chosen.dns))) {
+      pushToast('当前网卡缺少可用的外部上游 DNS，请在下方填写自定义上游 DNS（如 223.5.5.5）', 'warn');
+      return;
+    }
   }
-  desktopStore.confirmSharing(selectedAdapterId.value, modal.value.preview.snapshot.id, modal.value.running);
+  desktopStore.confirmSharing(selectedAdapterId.value, modal.value.preview.snapshot.id, modal.value.running, {
+    source: modal.value.preview.source || desktopStore.state.sharingSource,
+    customUpstreamText: sharingUpstreamInput.value,
+    includeVirtual: desktopStore.state.sharingIncludeVirtual,
+  });
 }
 
 function submitModuleShare() {
@@ -181,6 +250,9 @@ const backupDiffStats = computed(() => {
         <StatusBadge :tone="g.family === 6 ? 'v6' : 'v4'">IPv{{ g.family }}</StatusBadge>
         <span class="font-mono font-semibold shrink-0">{{ g.ip }}</span>
         <span class="text-[12px] break-all" style="color: var(--ui-muted);">{{ g.domains.join('、') }}</span>
+      </div>
+      <div v-if="clearSummary.extra" class="px-3 py-2 text-[12px]" style="color: var(--ui-muted);">
+        … 以及另外 {{ clearSummary.extra }} 个服务器
       </div>
     </div>
     <div class="ui-banner danger">
@@ -357,6 +429,9 @@ const backupDiffStats = computed(() => {
         <span class="font-mono font-semibold shrink-0">{{ g.ip }}</span>
         <span class="text-[12px] break-all" style="color: var(--ui-muted);">{{ g.domains.join('、') }}</span>
       </div>
+      <div v-if="missingSummary.extra" class="px-3 py-2 text-[12px]" style="color: var(--ui-muted);">
+        … 以及另外 {{ missingSummary.extra }} 个服务器
+      </div>
     </div>
     <div class="ui-banner info">
       <AppIcon name="lock" :size="15" class="mt-0.5" />
@@ -379,9 +454,23 @@ const backupDiffStats = computed(() => {
   >
     <template v-if="modal?.type === 'monitorProcess'">
       <p class="m-0 text-[12.5px]" style="color: var(--ui-muted);">候选已按名称和安装路径排列。启动器和下载子进程可同时选择。</p>
+      <div v-if="modal.processes.length > 6" class="flex items-center gap-2">
+        <input
+          v-model="processQuery"
+          type="search"
+          class="ui-input text-[12.5px] flex-1"
+          placeholder="按进程名、PID 或路径搜索（如 nikke / launcher）"
+          aria-label="搜索进程"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <span class="text-[11.5px] font-mono shrink-0" style="color: var(--ui-muted);">
+          已选 {{ selectedPids.size }}
+        </span>
+      </div>
       <div class="process-picker max-h-64 overflow-y-auto space-y-1.5">
         <div
-          v-for="p in modal.processes"
+          v-for="p in filteredProcesses"
           :key="p.pid"
           class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border"
           style="background: var(--ui-surface-subtle); border-color: var(--ui-border);"
@@ -401,6 +490,9 @@ const backupDiffStats = computed(() => {
         <p v-if="!modal.processes.length" class="m-0 text-center py-4 text-[12.5px]" style="color: var(--ui-muted);">
           未找到可访问的进程，请先打开游戏或启动器。
         </p>
+        <p v-else-if="!filteredProcesses.length" class="m-0 text-center py-4 text-[12.5px]" style="color: var(--ui-muted);">
+          没有匹配「{{ processQuery.trim() }}」的进程
+        </p>
       </div>
       <p class="m-0 text-[12px]" style="color: var(--ui-muted);">开启后只统计选定程序。下载由系统服务或其他代理承担时，可能无法完整归属。</p>
     </template>
@@ -415,13 +507,47 @@ const backupDiffStats = computed(() => {
     :open="modal?.type === 'sharingPreview'"
     icon="wifi"
     width="lg"
-    :title="modal?.type === 'sharingPreview' && modal.running ? '确认更新共享规则' : '将当前 hosts 共享给手机'"
-    sub="仅共享登记域名 · 修改电脑 hosts 后需再次确认"
+    :title="modal?.type === 'sharingPreview' && modal.running ? '确认更新共享规则' : '开启局域网 DNS 共享'"
+    sub="仅共享已登记域名 · 修改规则源或上游后需再次确认"
     @close="desktopStore.closeModal()"
   >
     <template v-if="modal?.type === 'sharingPreview'">
-      <label v-if="!modal.running" class="block space-y-1.5 text-[12.5px]">
-        <span class="font-semibold">可信局域网网卡</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+        <span class="font-semibold">规则来源</span>
+        <div class="d-tabs" role="tablist" aria-label="DNS 规则来源">
+          <button
+            type="button"
+            class="d-tab"
+            :class="{ active: (modal.preview.source || 'hosts') === 'hosts' }"
+            @click="switchSharingSource('hosts')"
+          >
+            当前 hosts
+          </button>
+          <button
+            type="button"
+            class="d-tab"
+            :class="{ active: modal.preview.source === 'recommended' }"
+            :disabled="!modal.preview.hasRecommended"
+            :title="modal.preview.hasRecommended ? '直接使用最近优选推荐清单，无需改动电脑 hosts' : '请先运行优选检测生成推荐清单'"
+            @click="switchSharingSource('recommended')"
+          >
+            最近推荐清单
+          </button>
+        </div>
+      </div>
+
+      <div v-if="!modal.running" class="space-y-1.5 text-[12.5px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-semibold">可信局域网网卡</span>
+          <label class="flex items-center gap-1.5 text-[12px] cursor-pointer" style="color: var(--ui-muted);">
+            <input
+              type="checkbox"
+              :checked="desktopStore.state.sharingIncludeVirtual"
+              @change="toggleSharingVirtual"
+            />
+            <span>显示移动热点 / 虚拟网卡</span>
+          </label>
+        </div>
         <select v-model="selectedAdapterId" class="ui-select w-full">
           <option
             v-for="a in (modal.preview.adapters || [])"
@@ -429,10 +555,34 @@ const backupDiffStats = computed(() => {
             :value="a.id"
             :disabled="!a.private"
           >
-            {{ a.name }} · {{ a.ip }} · {{ a.private ? '专用网络' : '公共网络，无法共享' }}
+            {{ a.name }} · {{ a.ip }} · {{ adapterDnsHint(a) }}
           </option>
         </select>
-      </label>
+      </div>
+
+      <div class="space-y-1.5 text-[12.5px]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="font-semibold">自定义上游 DNS（可选，留空跟随网卡默认）</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" class="ui-btn ghost sm" @click="sharingUpstreamInput = ''">跟随网卡</button>
+            <button type="button" class="ui-btn ghost sm" @click="sharingUpstreamInput = '223.5.5.5, 119.29.29.29'">阿里 + 腾讯</button>
+            <button type="button" class="ui-btn ghost sm" @click="sharingUpstreamInput = '114.114.114.114, 223.5.5.5'">114 + 阿里</button>
+          </div>
+        </div>
+        <input
+          v-model="sharingUpstreamInput"
+          type="text"
+          class="ui-input w-full font-mono text-[12px]"
+          placeholder="例如 223.5.5.5, 119.29.29.29（本机开启代理/回环 DNS 时建议填写）"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+
+      <div v-if="!modal.running && selectedSharingAdapter?.hasIpv6Dns" class="ui-banner warn">
+        <AppIcon name="alert" :size="15" class="mt-0.5" />
+        <span>所选网卡检测到 IPv6 DNS，手机端可能优先走路由器 IPv6 DNS 绕过本机。</span>
+      </div>
 
       <div class="text-[12.5px] font-semibold">
         {{ modal.preview.snapshot.domains }} 个域名 · {{ modal.preview.snapshot.entries.length }} 条地址
@@ -447,7 +597,7 @@ const backupDiffStats = computed(() => {
           </div>
         </div>
         <div v-if="!sharingDiff.length" class="p-3 text-[12.5px]" style="color: var(--ui-muted);">
-          规则与已共享的版本一致。
+          规则与已共享的版本一致（确认后将同步来源与上游 DNS 设置）。
         </div>
       </div>
 
@@ -481,6 +631,26 @@ const backupDiffStats = computed(() => {
     <template #footer>
       <button type="button" class="ui-btn ghost" @click="desktopStore.closeModal()">取消</button>
       <button type="button" class="ui-btn danger" @click="desktopStore.confirmStopSharing()">停止共享</button>
+    </template>
+  </ModalDialog>
+
+  <!-- 8b. Confirm Close App while LAN DNS is Running -->
+  <ModalDialog
+    :open="modal?.type === 'confirmCloseApp'"
+    icon="wifi"
+    tone="warn"
+    title="局域网 DNS 仍在运行，确认退出？"
+    sub="退出软件会立即停止本机 DNS 服务"
+    @close="desktopStore.closeModal()"
+  >
+    <p class="m-0 text-[13px]">如果手机的 Wi-Fi DNS 仍指向本机，直接退出可能导致手机无法解析普通网站。建议先将手机恢复原 DNS，再退出程序。</p>
+    <div class="ui-banner warn">
+      <AppIcon name="alert" :size="15" class="mt-0.5" />
+      <span>退出时会自动停止 DNS 监听并清理本次创建的临时防火墙规则。</span>
+    </div>
+    <template #footer>
+      <button type="button" class="ui-btn ghost" @click="desktopStore.closeModal()">暂不退出</button>
+      <button type="button" class="ui-btn danger" @click="desktopStore.confirmForceQuit()">停止共享并退出</button>
     </template>
   </ModalDialog>
 

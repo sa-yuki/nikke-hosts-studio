@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { desktopStore, type DiagnosticsTab } from '../stores/desktopStore';
 import { engineStore } from '@/shared/stores/engineStore';
-import { certInfo, fmtKbps, latTone, logClass } from '@/shared/utils/format';
+import { certInfo, fmtKbps, latTone } from '@/shared/utils/format';
 import AppIcon from '@/shared/components/AppIcon.vue';
 import StatusBadge from '@/shared/components/StatusBadge.vue';
 import LogConsole from '@/shared/components/LogConsole.vue';
@@ -43,7 +43,8 @@ const tabs: Array<{ id: DiagnosticsTab; label: string; icon: 'pulse' | 'wifi' | 
 ];
 
 async function handleAddSeed() {
-  await engineStore.addSeed(seedDomain.value, seedIp.value);
+  const res = await engineStore.addSeed(seedDomain.value, seedIp.value);
+  if (res?.usable) seedIp.value = '';
 }
 </script>
 
@@ -106,15 +107,22 @@ async function handleAddSeed() {
               <AppIcon name="save" :size="14" /> 补入 {{ defRes.missing.length }} 条缺失记录
             </button>
             <button
+              v-if="defBusy"
+              type="button"
+              class="ui-btn danger sm"
+              @click="engineStore.cancelScan()"
+            >
+              <AppIcon name="stop" :size="14" /> 取消体检
+            </button>
+            <button
+              v-else
               type="button"
               class="ui-btn"
               :class="defRes ? 'secondary sm' : 'primary'"
-              :disabled="defBusy"
               @click="desktopStore.runCheckDefaults()"
             >
-              <span v-if="defBusy" class="ui-spinner" />
-              <AppIcon v-else :name="defRes ? 'refresh' : 'play'" :size="14" />
-              {{ defBusy ? '体检中…' : defRes ? '重新体检' : '开始体检' }}
+              <AppIcon :name="defRes ? 'refresh' : 'play'" :size="14" />
+              {{ defRes ? '重新体检' : '开始体检' }}
             </button>
           </div>
         </div>
@@ -183,9 +191,9 @@ async function handleAddSeed() {
         </section>
 
         <details class="builtin ui-card px-4 py-2 shrink-0">
-          <summary class="cursor-pointer text-[12.5px] font-semibold">查看体检日志（{{ engineStore.defaultsLogLines.value.length }} 行）</summary>
+          <summary class="cursor-pointer text-[12.5px] font-semibold">查看体检日志（{{ engineStore.defaultsLogEntries.value.length }} 行）</summary>
           <div class="builtin-body report-log mt-2 max-h-40 overflow-y-auto font-mono text-[12px]">
-            <div v-for="(l, i) in engineStore.defaultsLogLines.value" :key="i" :class="logClass(l)">{{ l || ' ' }}</div>
+            <div v-for="entry in engineStore.defaultsLogEntries.value" :key="entry.id" :class="entry.cls">{{ entry.text || ' ' }}</div>
           </div>
         </details>
       </template>
@@ -193,7 +201,7 @@ async function handleAddSeed() {
       <LogConsole
         v-else
         class="flex-1 min-h-0"
-        :lines="engineStore.defaultsLogLines.value"
+        :entries="engineStore.defaultsLogEntries.value"
         :seq="engineStore.defaultsLogSeq.value"
         title="engine · 体检日志"
         empty-icon="pulse"

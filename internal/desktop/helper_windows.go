@@ -28,6 +28,9 @@ type command struct {
 	Adapter            Adapter   `json:"adapter,omitempty"`
 	Snapshot           Snapshot  `json:"snapshot,omitempty"`
 	Source             string    `json:"source,omitempty"`
+	CustomUpstream     []string  `json:"customUpstream,omitempty"`
+	UpdateUpstream     bool      `json:"updateUpstream,omitempty"`
+	IncludeVirtual     bool      `json:"includeVirtual,omitempty"`
 	IncludeDirectRules bool      `json:"includeDirectRules,omitempty"`
 }
 type response struct {
@@ -398,19 +401,30 @@ func runSharingHelper(ctx context.Context, first command, commands <-chan comman
 	if err := validateSnapshot(first.Snapshot); err != nil {
 		return err
 	}
-	a, err := selectAdapter(first.Adapter.ID)
+	source, err := NormalizeModuleSource(first.Source)
+	if err != nil {
+		source = ModuleSourceHosts
+	}
+	customUpstream, err := parseCustomUpstreamDNS(first.CustomUpstream, first.Adapter.IP)
+	if err != nil {
+		return err
+	}
+	a, err := selectAdapterWithOptions(first.Adapter.ID, first.IncludeVirtual, len(customUpstream) > 0)
 	if err != nil {
 		return err
 	}
 	if a.IP != first.Adapter.IP || a.Prefix != first.Adapter.Prefix {
 		return errors.New("网络地址已改变，请重新预览")
 	}
-	if err = verifyAdapterDNS(a); err != nil {
+	if err = verifyAdapterDNSWithUpstream(a, customUpstream); err != nil {
 		return err
 	}
-	server := newDNSService(ctx, a, first.Snapshot)
+	server := newDNSServiceWithOptions(ctx, a, first.Snapshot, source, customUpstream)
 	defer server.close()
 	if err = server.start(53); err != nil {
+		if owner := diagnosePort53Conflict(a.IP); owner != "" {
+			return fmt.Errorf("%w（%s，请关闭冲突服务或修改其监听端口）", err, owner)
+		}
 		return err
 	}
 	firewallCtx, finishFirewall := context.WithTimeout(ctx, 12*time.Second)
@@ -430,7 +444,10 @@ func runSharingHelper(ctx context.Context, first command, commands <-chan comman
 			resultErr = errors.Join(resultErr, fmt.Errorf("共享防火墙清理失败: %w", err))
 		}
 	}()
-	// Prove ordinary DNS works before directing phones at this server.
+	// Prove local UDP/TCP sockets and ordinary upstream DNS both work before directing phones at this server.
+	if err = server.probeSelf(ctx); err != nil {
+		return err
+	}
 	if err = server.probeUpstream(ctx); err != nil {
 		return err
 	}
@@ -442,15 +459,40 @@ func runSharingHelper(ctx context.Context, first command, commands <-chan comman
 	defer ticker.Stop()
 	frames := 0
 	lastTick := time.Now()
+	profileErr := make(chan error, 1)
+	profileCheckBusy := false
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case err := <-server.done:
 			return fmt.Errorf("DNS 监听已结束: %v", err)
+		case err := <-profileErr:
+			profileCheckBusy = false
+			if err != nil {
+				return err
+			}
 		case c := <-commands:
 			if c.Kind == "reload" {
-				if err = server.reload(c.Snapshot); err != nil {
+				nextSource := c.Source
+				if nextSource != "" {
+					if norm, normErr := NormalizeModuleSource(nextSource); normErr == nil {
+						nextSource = norm
+					}
+				}
+				var nextUpstream []string
+				if c.UpdateUpstream {
+					parsed, parseErr := parseCustomUpstreamDNS(c.CustomUpstream, a.IP)
+					if parseErr != nil {
+						return parseErr
+					}
+					if verifyErr := verifyAdapterDNSWithUpstream(a, parsed); verifyErr != nil {
+						return verifyErr
+					}
+					nextUpstream = parsed
+					customUpstream = parsed
+				}
+				if err = server.reloadWithOptions(c.Snapshot, nextSource, nextUpstream, c.UpdateUpstream); err != nil {
 					return err
 				}
 				state = server.state()
@@ -466,9 +508,27 @@ func runSharingHelper(ctx context.Context, first command, commands <-chan comman
 			lastTick = now
 			frames++
 			if frames%5 == 0 {
-				if err := verifyLiveAdapter(a); err != nil {
+				newDNS, dnsChanged, err := checkAdapterLive(a, len(customUpstream) == 0)
+				if err != nil {
 					return errors.New("网络配置已变化，共享已停止。请将手机恢复原 DNS")
 				}
+				if dnsChanged && len(customUpstream) == 0 {
+					updated := a
+					updated.DNS = newDNS
+					if err := verifyAdapterDNSWithUpstream(updated, nil); err != nil {
+						return errors.New("网卡上游 DNS 已变化且不可用，共享已停止。请将手机恢复原 DNS")
+					}
+					a.DNS = newDNS
+					server.adapter.DNS = newDNS
+					server.setUpstreams(newDNS)
+					server.clearCache()
+				}
+			}
+			if frames%15 == 0 && !profileCheckBusy {
+				profileCheckBusy = true
+				go func(idx int) {
+					profileErr <- verifyAdapterPrivate(ctx, idx)
+				}(a.Index)
 			}
 			state = server.state()
 			if err = send(response{Sharing: &state}); err != nil {

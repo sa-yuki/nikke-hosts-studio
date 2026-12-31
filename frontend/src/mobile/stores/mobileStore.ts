@@ -73,11 +73,46 @@ export function createMobileStore() {
     state.booted = true;
   }
 
+  function mobileStateSignature(m: MobileState | null): string {
+    if (!m) return '';
+    const v = m.vpn;
+    const r = m.rules;
+    const dns = m.dnsLog || [];
+    const lastDns = dns.length ? dns[dns.length - 1] : null;
+    const tail = m.applyLogTail || [];
+    const lastTail = tail.length ? tail[tail.length - 1] : '';
+    return [
+      v?.running ? 1 : 0,
+      v?.available ? 1 : 0,
+      v?.perApp ? 1 : 0,
+      v?.fullDevice ? 1 : 0,
+      v?.privateDnsActive ? 1 : 0,
+      v?.privateDnsServer || '',
+      v?.ignoringBatteryOptimizations === false ? 0 : 1,
+      v?.targetPackage || '',
+      v?.startedAt || '',
+      v?.message || '',
+      r?.present ? 1 : 0,
+      r?.mode || '',
+      r?.generatedAt || '',
+      r?.ruleCount || 0,
+      r?.ipCount || 0,
+      m.historyCount || 0,
+      dns.length,
+      lastDns ? `${lastDns.at}|${lastDns.domain}|${lastDns.qtype}|${lastDns.hit ? 1 : 0}|${lastDns.note || ''}` : '',
+      tail.length,
+      lastTail,
+    ].join('\u001f');
+  }
+
+  let mobileRefreshSeq = 0;
   async function refreshMobile() {
     if (!api.getMobileState) return;
+    const seq = ++mobileRefreshSeq;
     try {
       const next = await api.getMobileState();
-      if (JSON.stringify(state.mobile) === JSON.stringify(next)) return;
+      if (seq !== mobileRefreshSeq) return;
+      if (mobileStateSignature(state.mobile) === mobileStateSignature(next)) return;
       state.mobile = next;
       state.mobileError = '';
     } catch { /* silent during polling */ }
@@ -172,12 +207,16 @@ export function createMobileStore() {
     }
   }
 
+  let dnsLogSeq = 0;
   async function loadDnsLogFull() {
     if (!api.getDnsLog) return;
+    const seq = ++dnsLogSeq;
     try {
       const res = await api.getDnsLog();
+      if (seq !== dnsLogSeq) return;
       state.dnsLogFull = res?.entries || [];
     } catch (e) {
+      if (seq !== dnsLogSeq) return;
       state.dnsLogFull = [];
       pushToast('读取解析日志失败：' + (e instanceof Error ? e.message : String(e)), 'error');
     }

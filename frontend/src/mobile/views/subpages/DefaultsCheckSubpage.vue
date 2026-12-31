@@ -46,15 +46,22 @@ async function runReadOnlyCheck() {
       </div>
 
       <button
+        v-if="busy"
+        type="button"
+        class="ui-btn danger block"
+        @click="engineStore.cancelScan()"
+      >
+        <AppIcon name="stop" :size="15" /> 取消体检
+      </button>
+      <button
+        v-else
         type="button"
         class="ui-btn brand block"
         data-action="mobile-check-defaults"
-        :disabled="busy"
         @click="runReadOnlyCheck"
       >
-        <span v-if="busy" class="ui-spinner" />
-        <AppIcon v-else :name="res ? 'refresh' : 'play'" :size="15" />
-        {{ busy ? '体检中…' : res ? '重新体检' : '开始默认地址体检' }}
+        <AppIcon :name="res ? 'refresh' : 'play'" :size="15" />
+        {{ res ? '重新体检' : '开始默认地址体检' }}
       </button>
     </section>
 

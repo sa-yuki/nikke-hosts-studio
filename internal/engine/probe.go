@@ -235,41 +235,54 @@ func (e *Engine) stabilityCached(ip string) ProbeStats {
 }
 
 // stabilityCachedContext 与 stabilityCached 相同；ctx 取消时等待中的请求立即返回，
-// 且被中止的采样不会写入缓存。
+// 被中止的采样不会写入缓存，且其它仍在等待的活跃请求会使用自己的 context 重试。
 func (e *Engine) stabilityCachedContext(ctx context.Context, ip string) ProbeStats {
-	now := time.Now()
-	e.cache.mu.Lock()
-	if c, ok := e.cache.stab[ip]; ok && now.Sub(c.at) < DetectCacheTTL*time.Second {
-		e.cache.mu.Unlock()
-		return c.stats
-	}
-	if f, ok := e.cache.stabFlight[ip]; ok {
-		e.cache.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.stats
-		case <-ctx.Done():
-			return ProbeStats{}
+	for ctx.Err() == nil {
+		e.cache.mu.Lock()
+		if c, ok := e.cache.stab[ip]; ok && time.Since(c.at) < DetectCacheTTL*time.Second {
+			e.cache.mu.Unlock()
+			return c.stats
 		}
-	}
-	f := &stabFlight{done: make(chan struct{})}
-	e.cache.stabFlight[ip] = f
-	e.cache.mu.Unlock()
+		if f, ok := e.cache.stabFlight[ip]; ok {
+			e.cache.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ProbeStats{}
+			case <-f.done:
+				if ctx.Err() != nil {
+					return ProbeStats{}
+				}
+				if !f.cancelled {
+					return f.stats
+				}
+				continue // 首个请求被取消；使用当前请求的 context 重试。
+			}
+		}
+		f := &stabFlight{done: make(chan struct{})}
+		e.cache.stabFlight[ip] = f
+		e.cache.mu.Unlock()
 
-	st, ok := stabilityProbeContext(ctx, ip, DefaultPort, StabilityProbes, StabilityWarmup, StabilityTimeoutMS*time.Millisecond)
-	if !ok {
-		st = ProbeStats{}
+		var (
+			st ProbeStats
+			ok bool
+		)
+		if e.stabProbeFn != nil {
+			st, ok = e.stabProbeFn(ctx, ip)
+		} else {
+			st, ok = stabilityProbeContext(ctx, ip, DefaultPort, StabilityProbes, StabilityWarmup, StabilityTimeoutMS*time.Millisecond)
+		}
+		e.cache.mu.Lock()
+		f.cancelled = !ok || ctx.Err() != nil
+		if !f.cancelled {
+			f.stats = st
+			e.cache.stab[ip] = stabEntry{at: time.Now(), stats: st}
+		}
+		delete(e.cache.stabFlight, ip)
+		close(f.done)
+		e.cache.mu.Unlock()
+		return f.stats
 	}
-	f.stats = st
-	close(f.done)
-
-	e.cache.mu.Lock()
-	if ok {
-		e.cache.stab[ip] = stabEntry{at: time.Now(), stats: st}
-	}
-	delete(e.cache.stabFlight, ip)
-	e.cache.mu.Unlock()
-	return st
+	return ProbeStats{}
 }
 
 // ---------- TLS 证书校验 ----------
@@ -289,19 +302,16 @@ func strictTLSCheck(ip, domain string, timeout time.Duration) (string, string) {
 	return strictTLSCheckContext(context.Background(), ip, domain, timeout)
 }
 
-// strictTLSCheckContext 与 strictTLSCheck 相同，但 TLS 握手可被 ctx 立即取消。
-func strictTLSCheckContext(ctx context.Context, ip, domain string, timeout time.Duration) (string, string) {
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: timeout},
-		Config:    &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12},
+func formatCertDates(c *x509.Certificate) string {
+	if c == nil {
+		return ""
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, "443"))
+	return fmt.Sprintf("有效期 %s ~ %s", c.NotBefore.UTC().Format("2006-01-02 15:04"), c.NotAfter.UTC().Format("2006-01-02 15:04"))
+}
+
+func classifyTLSError(ctx context.Context, ip, domain string, err error) (string, string) {
 	if err == nil {
-		_ = conn.Close()
 		return CertOK, ""
-	}
-	if conn != nil {
-		_ = conn.Close()
 	}
 	if ctx.Err() != nil {
 		return CertFail, "已取消"
@@ -309,6 +319,9 @@ func strictTLSCheckContext(ctx context.Context, ip, domain string, timeout time.
 	msg := strings.ToLower(err.Error())
 	var cie x509.CertificateInvalidError
 	if errors.As(err, &cie) && cie.Reason == x509.Expired {
+		if cie.Cert != nil {
+			return CertExpired, formatCertDates(cie.Cert)
+		}
 		return CertExpired, certDatesContext(ctx, ip, domain)
 	}
 	var he x509.HostnameError
@@ -331,11 +344,39 @@ func strictTLSCheckContext(ctx context.Context, ip, domain string, timeout time.
 	case strings.Contains(msg, "no such host"):
 		return CertFail, "解析失败"
 	}
-	note := err.Error()
-	if len(note) > 60 {
-		note = note[:60]
+	return CertFail, truncate(err.Error(), 60)
+}
+
+func certResultFromChain(chain, note string) CertResult {
+	switch chain {
+	case CertOK:
+		return CertResult{Text: "OK", State: "ok", OK: true}
+	case CertExpired:
+		return CertResult{Text: "过期", State: "invalid", Note: prefixNote(note)}
+	case CertMismatch:
+		return CertResult{Text: "不符", State: "mismatch"}
+	case CertUntrust:
+		return CertResult{Text: "不受信", State: "invalid"}
+	default:
+		return CertResult{Text: "失败", State: "fail", Note: prefixNote(note)}
 	}
-	return CertFail, note
+}
+
+// strictTLSCheckContext 与 strictTLSCheck 相同，但 TLS 握手可被 ctx 立即取消。
+func strictTLSCheckContext(ctx context.Context, ip, domain string, timeout time.Duration) (string, string) {
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: timeout},
+		Config:    &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12},
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, "443"))
+	if err == nil {
+		_ = conn.Close()
+		return CertOK, ""
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return classifyTLSError(ctx, ip, domain, err)
 }
 
 // certDates 取证书的生效 / 过期时间，用于报错说明。
@@ -401,19 +442,7 @@ func (e *Engine) certCheckContext(ctx context.Context, ip, domain string) CertRe
 	if ctx.Err() != nil {
 		return CertResult{Text: "失败", State: "fail", Note: "已取消"}
 	}
-	var res CertResult
-	switch chain {
-	case CertOK:
-		res = CertResult{Text: "OK", State: "ok", OK: true}
-	case CertExpired:
-		res = CertResult{Text: "过期", State: "invalid", Note: prefixNote(note)}
-	case CertMismatch:
-		res = CertResult{Text: "不符", State: "mismatch"}
-	case CertUntrust:
-		res = CertResult{Text: "不受信", State: "invalid"}
-	default:
-		res = CertResult{Text: "失败", State: "fail", Note: prefixNote(note)}
-	}
+	res := certResultFromChain(chain, note)
 	e.cache.mu.Lock()
 	e.cache.cert[key] = certEntry{at: now, cert: res}
 	e.cache.mu.Unlock()
@@ -518,7 +547,7 @@ func downloadRangeContext(ctx context.Context, ip, domain, path string, maxBytes
 	if err != nil {
 		return 0, 0
 	}
-	conn := tls.Client(raw, &tls.Config{ServerName: domain, InsecureSkipVerify: true})
+	conn := tls.Client(raw, &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12})
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	defer conn.Close()
@@ -662,7 +691,7 @@ func (e *Engine) pathWorksIPsContext(ctx context.Context, path, host string, pre
 			if err != nil {
 				continue
 			}
-			conn := tls.Client(raw, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+			conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
 			if err := conn.Handshake(); err != nil {

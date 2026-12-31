@@ -27,13 +27,9 @@ class AccelVpnController(
     private val appContext: Context = context.applicationContext
     private val opLock = Any()
 
-    override fun start(): VpnState {
+    override fun ensureConsent() {
         synchronized(opLock) {
-            // 已有服务在运行：只热加载规则，不重建 TUN
-            if (AccelVpnService.state.running) {
-                AccelVpnService.reloadActiveRules()
-                return state()
-            }
+            if (AccelVpnService.state.running) return
             val consent = VpnService.prepare(appContext)
             if (consent != null) {
                 val handler = consentHandler ?: throw IllegalStateException("需要先授予 VPN 权限")
@@ -41,6 +37,17 @@ class AccelVpnController(
                     throw IllegalStateException("未授予 VPN 权限，已取消加速")
                 }
             }
+        }
+    }
+
+    override fun start(): VpnState {
+        synchronized(opLock) {
+            // 已有服务在运行：只热加载规则，不重建 TUN
+            if (AccelVpnService.state.running) {
+                AccelVpnService.reloadActiveRules()
+                return state()
+            }
+            ensureConsent()
             val target = detectTargetPackage()
             val fullDevice = AccelVpnService.isFullDevicePreferred(appContext)
             val perApp = !fullDevice && target != null
@@ -60,7 +67,12 @@ class AccelVpnController(
             val current = AccelVpnService.state
             if (!current.running) return current.copy(available = true)
             val intent = Intent(appContext, AccelVpnService::class.java).setAction(AccelVpnService.ACTION_STOP)
-            appContext.startService(intent)
+            try {
+                appContext.startService(intent)
+            } catch (_: IllegalStateException) {
+                // 后台限制下若服务已由系统销毁，直接读取最新状态
+                return AccelVpnService.state.copy(available = true)
+            }
             val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
             while (System.currentTimeMillis() < deadline) {
                 val st = AccelVpnService.state

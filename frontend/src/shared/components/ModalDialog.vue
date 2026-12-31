@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, nextTick, watch, ref } from 'vue';
+import { onUnmounted, nextTick, watch, ref } from 'vue';
 import AppIcon, { type IconName } from './AppIcon.vue';
 import { syncScrollAffordances } from '../composables/useScrollAffordance';
 
@@ -19,20 +19,50 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ close: [] }>();
 const rootEl = ref<HTMLElement | null>(null);
+const dialogEl = ref<HTMLElement | null>(null);
+const titleId = `modal-title-${Math.random().toString(36).slice(2, 9)}`;
+let listenerAttached = false;
+let prevFocus: HTMLElement | null = null;
 
 function onKeydown(e: KeyboardEvent) {
   if (props.open && e.key === 'Escape') emit('close');
 }
 
-watch(() => props.open, async (val) => {
-  if (val) {
-    await nextTick();
-    syncScrollAffordances(rootEl.value);
-  }
-});
+function attachListener() {
+  if (listenerAttached || typeof window === 'undefined') return;
+  window.addEventListener('keydown', onKeydown);
+  listenerAttached = true;
+}
 
-onMounted(() => window.addEventListener('keydown', onKeydown));
-onUnmounted(() => window.removeEventListener('keydown', onKeydown));
+function detachListener() {
+  if (!listenerAttached || typeof window === 'undefined') return;
+  window.removeEventListener('keydown', onKeydown);
+  listenerAttached = false;
+}
+
+watch(
+  () => props.open,
+  async (val) => {
+    if (val) {
+      prevFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+      attachListener();
+      await nextTick();
+      syncScrollAffordances(rootEl.value);
+      dialogEl.value?.focus({ preventScroll: true });
+    } else {
+      detachListener();
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      }
+      prevFocus = null;
+    }
+  },
+  { immediate: true },
+);
+
+onUnmounted(() => detachListener());
 </script>
 
 <template>
@@ -45,9 +75,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
       @click.self="emit('close')"
     >
       <div
+        ref="dialogEl"
         role="dialog"
         aria-modal="true"
-        class="w-full max-h-[86vh] flex flex-col rounded-2xl border overflow-hidden"
+        :aria-labelledby="titleId"
+        tabindex="-1"
+        class="w-full max-h-[86vh] flex flex-col rounded-2xl border overflow-hidden outline-none"
         :class="{
           'max-w-[540px]': width === 'md',
           'max-w-[660px]': width === 'lg',
@@ -66,7 +99,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
             <AppIcon :name="icon" :size="19" />
           </div>
           <div class="min-w-0 flex-1">
-            <h2 class="m-0 text-[15.5px] font-bold leading-snug" style="color: var(--ui-ink);">{{ title }}</h2>
+            <h2 :id="titleId" class="m-0 text-[15.5px] font-bold leading-snug" style="color: var(--ui-ink);">{{ title }}</h2>
             <p v-if="sub" class="m-0 mt-0.5 text-[12.5px]" style="color: var(--ui-muted);">{{ sub }}</p>
           </div>
           <button

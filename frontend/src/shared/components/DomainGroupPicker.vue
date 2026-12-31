@@ -24,22 +24,31 @@ const emit = defineEmits<{
   selectNone: [];
 }>();
 
-const groups = computed(() =>
-  groupedDomains(props.domains).map((g) => {
-    const total = g.domains.length;
-    let count = 0;
-    for (const d of g.domains) {
-      if (props.selected.has(d.domain)) count++;
-    }
-    return {
-      ...g,
-      total,
-      count,
-      all: count === total && total > 0,
-      partial: count > 0 && count < total,
-    };
-  }),
-);
+const searchQuery = ref('');
+
+const groups = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return groupedDomains(props.domains)
+    .map((g) => {
+      const matched = q
+        ? g.domains.filter((d) => d.domain.toLowerCase().includes(q) || (d.role || '').toLowerCase().includes(q))
+        : g.domains;
+      const total = g.domains.length;
+      let count = 0;
+      for (const d of g.domains) {
+        if (props.selected.has(d.domain)) count++;
+      }
+      return {
+        ...g,
+        domains: matched,
+        total,
+        count,
+        all: count === total && total > 0,
+        partial: count > 0 && count < total,
+      };
+    })
+    .filter((g) => !q || g.domains.length > 0);
+});
 const coreCount = computed(() => {
   const domainSet = new Set(props.domains.map((x) => x.domain));
   return CORE_DOMAINS.filter((d) => domainSet.has(d)).length;
@@ -94,14 +103,37 @@ function toggleFold(id: string) {
       </div>
     </div>
 
+    <div class="flex items-center gap-2">
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="ui-input font-mono text-[12.5px] flex-1"
+        placeholder="搜索域名或用途（如 lobby / blablalink / pass）"
+        aria-label="搜索域名或用途"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button
+        v-if="searchQuery"
+        type="button"
+        class="ui-btn ghost sm shrink-0"
+        @click="searchQuery = ''"
+      >
+        清除
+      </button>
+    </div>
+
     <div class="space-y-2.5 domain-groups">
+      <div v-if="!groups.length" class="text-center py-4 text-[12.5px]" style="color: var(--ui-muted);">
+        没有匹配「{{ searchQuery.trim() }}」的域名
+      </div>
       <section
         v-for="g in groups"
         :key="g.id"
         class="rounded-xl border overflow-hidden"
         style="background: var(--ui-surface); border-color: var(--ui-border);"
       >
-        <div class="flex items-center border-b" :style="{ borderColor: folded.has(g.id) ? 'transparent' : 'var(--ui-border)', background: 'var(--ui-surface-subtle)' }">
+        <div class="flex items-center border-b" :style="{ borderColor: !searchQuery.trim() && folded.has(g.id) ? 'transparent' : 'var(--ui-border)', background: 'var(--ui-surface-subtle)' }">
           <button
             type="button"
             class="flex-1 flex items-center gap-2.5 px-3 py-2.5 text-left border-0 bg-transparent cursor-pointer min-w-0 disabled:opacity-50"
@@ -141,7 +173,7 @@ function toggleFold(id: string) {
         </div>
 
         <div
-          v-show="!folded.has(g.id)"
+          v-show="Boolean(searchQuery.trim()) || !folded.has(g.id)"
           class="p-2.5"
           :class="variant === 'desktop' ? 'grid grid-cols-1 sm:grid-cols-2 gap-1.5' : 'flex flex-col gap-1'"
         >

@@ -139,7 +139,16 @@ function buildDemoArtifacts(snap, source, includeDirect, baseUrl = '') {
 
 export function createNetworkDemo(readState) {
   let monitor = { running: false, status: 'stopped', rates: [], processes: [] };
-  let sharing = { running: false, status: 'stopped', clients: [], snapshot: { id: '', entries: [], domains: 0 } };
+  let sharing = {
+    running: false,
+    status: 'stopped',
+    source: 'hosts',
+    upstream: [],
+    customUpstream: [],
+    clients: [],
+    recentHits: [],
+    snapshot: { id: '', entries: [], domains: 0 },
+  };
   let moduleShare = {
     running: false,
     status: 'stopped',
@@ -153,7 +162,8 @@ export function createNetworkDemo(readState) {
     { pid: 4096, name: 'nikke.exe', path: 'D:\\Games\\NIKKE\\nikke.exe', created: '10', role: 'game', candidate: true },
     { pid: 8192, name: 'nikke_launcher.exe', path: 'D:\\Games\\NIKKE\\nikke_launcher.exe', created: '20', role: 'launcher', candidate: true },
   ];
-  const adapter = { id: 'demo-lan', ip: '10.111.222.20', name: 'WLAN', private: true, prefix: '10.111.222.0/24', dns: ['10.111.222.1'] };
+  const adapter = { id: 'demo-lan', ip: '10.111.222.20', name: 'WLAN', private: true, virtual: false, hasIpv6Dns: false, prefix: '10.111.222.0/24', dns: ['10.111.222.1'] };
+  const hotspotAdapter = { id: 'demo-hotspot', ip: '10.111.222.137', name: '本地连接* 10 (移动热点)', private: true, virtual: true, hasIpv6Dns: false, prefix: '10.111.222.128/25', dns: ['223.5.5.5'] };
 
   const snapshot = async (source = 'hosts') => {
     const state = await readState();
@@ -175,26 +185,70 @@ export function createNetworkDemo(readState) {
     stopMonitor: async () => {
       monitor = { running: false, status: 'stopped', rates: [], processes: [] };
     },
-    previewSharing: async () => ({
-      snapshot: await snapshot('hosts'),
-      previous: structuredClone(sharing.snapshot),
-      adapters: [adapter],
-    }),
-    startSharing: async (req) => {
-      const snap = await snapshot('hosts');
-      if (snap.id !== req.previewId) throw new Error('hosts 已改变，请重新预览');
-      sharing = { running: true, status: 'running', adapter, snapshot: snap, clients: [], startedAt: Date.now() };
+    previewSharing: async (req = {}) => {
+      const source = req?.source === 'recommended' ? 'recommended' : 'hosts';
+      const snap = await snapshot(source);
+      const recSnap = await snapshot('recommended');
+      const adapters = req?.includeVirtual ? [adapter, hotspotAdapter] : [adapter];
+      return {
+        source,
+        snapshot: snap,
+        previous: structuredClone(sharing.snapshot),
+        adapters,
+        hasRecommended: recSnap.entries.length > 0,
+      };
     },
-    updateSharing: async (id) => {
-      const snap = await snapshot('hosts');
-      if (snap.id !== id) throw new Error('预览已失效');
+    startSharing: async (req) => {
+      const source = req?.source === 'recommended' ? 'recommended' : 'hosts';
+      const snap = await snapshot(source);
+      if (snap.id !== req.previewId) throw new Error('规则内容已改变，请重新预览后确认');
+      const chosen = req?.adapterId === hotspotAdapter.id ? hotspotAdapter : adapter;
+      const custom = Array.isArray(req?.customUpstream) ? req.customUpstream.filter(Boolean) : [];
+      sharing = {
+        running: true,
+        status: 'running',
+        source,
+        adapter: chosen,
+        upstream: custom.length ? custom : chosen.dns,
+        customUpstream: custom,
+        snapshot: snap,
+        clients: [],
+        recentHits: [],
+        startedAt: Date.now(),
+      };
+    },
+    updateSharing: async (reqOrId) => {
+      const isObj = reqOrId && typeof reqOrId === 'object';
+      const previewId = isObj ? reqOrId.previewId : reqOrId;
+      const source = isObj && reqOrId.source ? (reqOrId.source === 'recommended' ? 'recommended' : 'hosts') : (sharing.source || 'hosts');
+      const snap = await snapshot(source);
+      if (snap.id !== previewId) throw new Error('预览已失效');
+      const custom = isObj && Array.isArray(reqOrId.customUpstream) ? reqOrId.customUpstream.filter(Boolean) : (sharing.customUpstream || []);
+      sharing.source = source;
       sharing.snapshot = snap;
+      sharing.customUpstream = custom;
+      sharing.upstream = custom.length ? custom : (sharing.adapter?.dns || adapter.dns);
+    },
+    testSharing: async () => {
+      if (!sharing.running) throw new Error('局域网 DNS 尚未运行');
+      const first = sharing.snapshot?.entries?.[0] || { domain: 'cloud.nikke-kr.com', ip: '43.174.12.42' };
+      return {
+        ok: true,
+        domain: first.domain,
+        udpMs: 1,
+        tcpMs: 2,
+        answers: [first.ip],
+        upstreamOk: true,
+        upstreamMs: 14,
+        message: `UDP 1ms / TCP 2ms 命中 ${first.ip}（上游转发 14ms 正常）`,
+      };
     },
     stopSharing: async () => {
       sharing.running = false;
       sharing.status = 'stopped';
       sharing.message = '共享已停止，请将手机 Wi-Fi DNS 恢复原设置';
     },
+    forceQuit: async () => {},
     previewModuleShare: async (req = {}) => {
       const source = req.source === 'recommended' ? 'recommended' : 'hosts';
       const includeDirectRules = req.includeDirectRules !== false;
@@ -297,22 +351,37 @@ export function createNetworkDemo(readState) {
         };
       }
       if (sharing.running) {
-        sharing.sourceChanged = (await snapshot('hosts')).id !== sharing.snapshot.id;
+        const src = sharing.source || 'hosts';
+        sharing.sourceChanged = (await snapshot(src)).id !== sharing.snapshot.id;
+        const sampleEntry = sharing.snapshot?.entries?.[0] || { domain: 'cloud.nikke-kr.com', ip: '43.174.12.42' };
         sharing = {
           ...sharing,
           addressAnswers: 12,
           emptyAnswers: 3,
           forwarded: 20,
+          cacheHits: 8,
           failed: 0,
+          failedUpstream: 0,
+          failedOverload: 0,
+          failedReflected: 0,
+          refusedSubnet: 0,
           clients: [{
             ip: '10.111.222.32',
             lastSeen: Date.now(),
             lastHit: Date.now(),
-            lastDomain: 'cloud.nikke-kr.com.',
+            lastDomain: sampleEntry.domain + '.',
             addressAnswers: 12,
             emptyAnswers: 3,
             forwarded: 20,
             failed: 0,
+          }],
+          recentHits: [{
+            at: Date.now(),
+            clientIp: '10.111.222.32',
+            domain: sampleEntry.domain,
+            qtype: 'A',
+            answers: [sampleEntry.ip],
+            kind: 'address',
           }],
         };
       }

@@ -199,6 +199,13 @@ func (e *Engine) Call(method string, reqJSON string) (string, error) {
 	case "TestIPv6Egress":
 		return marshalJSON(map[string]bool{"ipv6": e.core.ProbeIPv6Egress()})
 
+	case "CheckUpdate":
+		info, err := e.core.CheckUpdate()
+		if err != nil {
+			return "", err
+		}
+		return marshalJSON(info)
+
 	// 以下为桌面端专属能力：移动端走「规则 + 加速」，明确拒绝而不是静默失败。
 	case "Apply", "Restore", "ClearHosts", "PreviewBackup", "ApplyMapping":
 		return "", errHostsUnsupported

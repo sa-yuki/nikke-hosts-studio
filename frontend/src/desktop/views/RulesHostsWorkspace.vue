@@ -5,6 +5,7 @@ import { engineStore } from '@/shared/stores/engineStore';
 import { MODE_LABEL } from '@/shared/constants/domains';
 import { groupByIP, recCompare, serverPerf } from '@/shared/selectors/engine';
 import { fmtSize } from '@/shared/utils/format';
+import { copyText } from '@/shared/composables/useClipboard';
 import AppIcon from '@/shared/components/AppIcon.vue';
 import StatusBadge from '@/shared/components/StatusBadge.vue';
 import LogConsole from '@/shared/components/LogConsole.vue';
@@ -184,6 +185,14 @@ function tabCount(id: HostsTab): number {
               <div class="flex flex-wrap items-center gap-2 px-3.5 py-2 border-b" style="background: var(--ui-surface-subtle); border-color: var(--ui-border);">
                 <StatusBadge :tone="g.family === 6 ? 'v6' : 'v4'">IPv{{ g.family }}</StatusBadge>
                 <span class="font-mono font-bold text-[13px]" style="color: var(--ui-ink);">{{ g.ip }}</span>
+                <button
+                  type="button"
+                  class="ui-btn ghost sm"
+                  :aria-label="`复制 ${g.ip}`"
+                  @click="copyText(g.ip, `已复制 ${g.ip}`)"
+                >
+                  <AppIcon name="copy" :size="12" /> 复制
+                </button>
                 <span class="text-[12px]" style="color: var(--ui-muted);">{{ g.domains.length }} 个域名</span>
                 <div class="ml-auto flex items-center gap-1.5">
                   <StatusBadge v-if="g.perf.msRange" tone="muted">

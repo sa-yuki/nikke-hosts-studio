@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { initTheme } from '@/shared/stores/themeStore';
 import { engineStore } from '@/shared/stores/engineStore';
 import { isDemo } from '@/shared/api';
@@ -9,13 +9,14 @@ import MobileTopbar from './shell/MobileTopbar.vue';
 import MobileTabbar from './shell/MobileTabbar.vue';
 import BusyOverlay from './shell/BusyOverlay.vue';
 import HomeView from './views/HomeView.vue';
-import ScanView from './views/ScanView.vue';
-import RulesView from './views/RulesView.vue';
-import SettingsRootView from './views/SettingsRootView.vue';
-import DefaultsCheckSubpage from './views/subpages/DefaultsCheckSubpage.vue';
-import DiagnosticsSubpages from './views/subpages/DiagnosticsSubpages.vue';
 import MobileSheets from './sheets/MobileSheets.vue';
 import ToastContainer from '@/shared/components/ToastContainer.vue';
+
+const ScanView = defineAsyncComponent(() => import('./views/ScanView.vue'));
+const RulesView = defineAsyncComponent(() => import('./views/RulesView.vue'));
+const SettingsRootView = defineAsyncComponent(() => import('./views/SettingsRootView.vue'));
+const DefaultsCheckSubpage = defineAsyncComponent(() => import('./views/subpages/DefaultsCheckSubpage.vue'));
+const DiagnosticsSubpages = defineAsyncComponent(() => import('./views/subpages/DiagnosticsSubpages.vue'));
 
 const scrollEl = ref<HTMLElement | null>(null);
 const scrolled = ref(false);
@@ -70,7 +71,7 @@ onMounted(async () => {
   unbindEvents = engineStore.bindEngineEvents();
 
   // Android MainActivity onBackPressed hook
-  (window as unknown as { __nikkeBack?: () => boolean }).__nikkeBack = () => mobileStore.handleHardwareBack();
+  window.__nikkeBack = () => mobileStore.handleHardwareBack();
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   try {
