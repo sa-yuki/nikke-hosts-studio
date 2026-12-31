@@ -125,6 +125,7 @@ type versionLookup struct {
 
 	officialOnce  sync.Once
 	officialVal   string
+	officialInfo  *officialLauncherInfo
 	logsOnce      sync.Once
 	logPathsVal   []string
 	pathWorksFn   func(path, host string) bool // 单测注入用，为空时走 Engine.pathWorksIPsContext
@@ -186,14 +187,20 @@ func (l *versionLookup) log(format string, args ...any) {
 	}
 }
 
-func (l *versionLookup) official() string {
+func (l *versionLookup) officialLauncher() *officialLauncherInfo {
 	l.officialOnce.Do(func() {
-		v := fetchOfficialGameVersionContext(l.context(), l.timeout)
-		if v != "" {
-			l.log("  官方启动器游戏版本 %s", v)
+		info := fetchOfficialLauncherInfoContext(l.context(), l.timeout)
+		l.officialInfo = info
+		if info != nil && info.Version != "" {
+			l.officialVal = info.Version
+			l.log("  官方启动器游戏版本 %s", info.Version)
 		}
-		l.officialVal = v
 	})
+	return l.officialInfo
+}
+
+func (l *versionLookup) official() string {
+	l.officialLauncher()
 	return l.officialVal
 }
 
@@ -450,50 +457,10 @@ func fetchOfficialGameVersion(timeout time.Duration) string {
 }
 
 func fetchOfficialGameVersionContext(ctx context.Context, timeout time.Duration) string {
-	payload := []byte(`{"game_id":16601,"branch_id":1}`)
-	client := &http.Client{Timeout: timeout}
-	req, err := http.NewRequestWithContext(ctx, "POST", LauncherVersionURL, strings.NewReader(string(payload)))
-	if err != nil {
-		return ""
+	if info := fetchOfficialLauncherInfoContext(ctx, timeout); info != nil {
+		return info.Version
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "nikke-hosts-studio")
-	req.Header.Set("Referer", "https://nikke-en.com/")
-	resp, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 || resp.Request == nil || resp.Request.URL.String() != LauncherVersionURL {
-		return ""
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024+1))
-	if err != nil || len(body) > 256*1024 {
-		return ""
-	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	dec.UseNumber()
-	var data map[string]any
-	if dec.Decode(&data) != nil {
-		return ""
-	}
-	result, _ := data["result"].(map[string]any)
-	info, _ := data["version_info"].(map[string]any)
-	if result == nil || info == nil {
-		return ""
-	}
-	if fmt.Sprint(result["error_code"]) != "0" {
-		return ""
-	}
-	if fmt.Sprint(info["game_id"]) != "16601" || fmt.Sprint(info["branch_id"]) != "1" {
-		return ""
-	}
-	name, _ := info["version_name"].(string)
-	m := cloudVersionNameRe.FindStringSubmatch(name)
-	if m == nil {
-		return ""
-	}
-	return m[1]
+	return ""
 }
 
 func repositoryGameVersion(config map[string]any) string {
@@ -935,7 +902,8 @@ func (e *Engine) fetchOfficialSample(lookup *versionLookup) (string, bool) {
 }
 
 // fetchLatestCloudPath 返回已验证的 StaticData 路径和版本来源报告的游戏版本。
-// 实时对比官方版本，跳过版本滞后的备用地址（不中断检测），由调用方降级按延迟 + 证书选择。
+// 优先使用与实时官方版本匹配的 StaticData；若备用地址版本滞后于官方版本但文件仍在 CDN 上可下载，
+// 则保留作为 CDN 吞吐测速参考（不中断检测）；若不可下载则跳过，由调用方降级按延迟 + 证书选择。
 func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string, error) {
 	ctx := lookup.context()
 	if ctx.Err() != nil {
@@ -945,35 +913,45 @@ func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string, er
 	if ctx.Err() != nil {
 		return "", "", ctx.Err()
 	}
-	type pathSrc struct{ path, source string }
-	paths := []pathSrc{}
+	type staleCandidate struct {
+		path      string
+		version   string
+		backupVer string
+		source    string
+		metaSrc   string
+	}
+	stale := []staleCandidate{}
+	seenStale := map[string]bool{}
+	addStale := func(sc staleCandidate) {
+		if sc.path == "" || seenStale[sc.path] {
+			return
+		}
+		seenStale[sc.path] = true
+		stale = append(stale, sc)
+	}
+
 	seenPath := map[string]bool{}
-	add := func(p, src string) {
-		if !seenPath[p] {
-			seenPath[p] = true
-			paths = append(paths, pathSrc{p, src})
-		}
-	}
 	for _, p := range lookup.logPaths() {
-		if staticDataRe.MatchString(p) {
-			add(p, "客户端日志")
-		}
-	}
-	for _, item := range paths {
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
-		if version != "" && !strings.HasPrefix(item.path, "/prdenv/"+majorOf(version)+"-") {
+		if !staticDataRe.MatchString(p) || seenPath[p] {
 			continue
 		}
-		if lookup.pathWorks(item.path, "") {
-			lookup.log("  使用%s中的 StaticData 地址", item.source)
+		seenPath[p] = true
+		if version != "" && !strings.HasPrefix(p, "/prdenv/"+majorOf(version)+"-") {
+			pv := pathGameVersion(p)
+			addStale(staleCandidate{path: p, version: pv, backupVer: pv, source: "客户端日志", metaSrc: "log"})
+			continue
+		}
+		if lookup.pathWorks(p, "") {
+			lookup.log("  使用客户端日志中的 StaticData 地址")
 			src := "log"
 			if version != "" {
 				src = "official"
 			}
-			e.writeSpeedMeta(item.path, version, src)
-			return item.path, version, nil
+			e.writeSpeedMeta(p, version, src)
+			return p, version, nil
 		}
 	}
 	if ctx.Err() != nil {
@@ -1002,7 +980,7 @@ func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string, er
 			backupVer = pathVer
 		}
 		if version != "" && versionLowerThan(backupVer, version) {
-			lookup.log("  备用 StaticData 地址版本 %s 低于官方版本 %s，已跳过（等待官方日志或备用源更新）", backupVer, version)
+			addStale(staleCandidate{path: p, version: sampleVersion, backupVer: backupVer, source: "EpinelPS", metaSrc: "epinelps"})
 			continue
 		}
 		if !lookup.pathWorks(p, "") {
@@ -1015,10 +993,22 @@ func (e *Engine) fetchLatestCloudPath(lookup *versionLookup) (string, string, er
 		e.writeSpeedMeta(p, sampleVersion, "epinelps")
 		return p, sampleVersion, nil
 	}
+	// 无匹配官方版本的 StaticData 时，尝试仍可从 CDN 下载的滞后版本文件作吞吐测速参考。
+	for _, sc := range stale {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		if lookup.pathWorks(sc.path, "") {
+			lookup.log("  备用 StaticData 地址版本 %s 低于官方版本 %s，但文件在 CDN 上仍可下载，将作为 CDN 吞吐测速参考", sc.backupVer, version)
+			e.writeSpeedMeta(sc.path, sc.version, sc.metaSrc)
+			return sc.path, sc.version, nil
+		}
+		lookup.log("  备用 StaticData 地址版本 %s 低于官方版本 %s 且不可下载，已跳过", sc.backupVer, version)
+	}
 	return "", "", nil
 }
 
-// findCatalogPath 寻找可测速的大文件路径；版本滞后的备用路径跳过并降级，不中断检测。
+// findCatalogPath 寻找可测速的大文件路径；优先当前版本，滞后版本若仍在 CDN 上可下载则降级为吞吐参考，不中断检测。
 func (e *Engine) findCatalogPath(lookup *versionLookup) (string, error) {
 	if lookup == nil {
 		lookup = newVersionLookup(e, 8*time.Second)
@@ -1032,24 +1022,30 @@ func (e *Engine) findCatalogPath(lookup *versionLookup) (string, error) {
 		return "", ctx.Err()
 	}
 	candidates := []string{}
+	staleCandidates := []string{}
 	for _, p := range lookup.logPaths() {
 		if strings.HasSuffix(p, "/StaticData.pack") {
 			continue
 		}
 		if version != "" {
 			if pv := pathGameVersion(p); pv != "" && versionLowerThan(pv, version) {
+				staleCandidates = append(staleCandidates, p)
 				continue
 			}
 		}
 		candidates = append(candidates, p)
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		bi, bj := isBigFile(candidates[i]), isBigFile(candidates[j])
-		if bi != bj {
-			return bi
-		}
-		return len(candidates[i]) > len(candidates[j])
-	})
+	sortLogCandidates := func(list []string) {
+		sort.SliceStable(list, func(i, j int) bool {
+			bi, bj := isBigFile(list[i]), isBigFile(list[j])
+			if bi != bj {
+				return bi
+			}
+			return len(list[i]) > len(list[j])
+		})
+	}
+	sortLogCandidates(candidates)
+	sortLogCandidates(staleCandidates)
 	fallback := ""
 	for _, p := range candidates {
 		if ctx.Err() != nil {
@@ -1076,6 +1072,19 @@ func (e *Engine) findCatalogPath(lookup *versionLookup) (string, error) {
 		e.writeSpeedCache(latest)
 		lookup.log("  已获取 StaticData 备用测速地址：%s", truncate(latest, 70))
 		return latest, nil
+	}
+	for _, p := range staleCandidates {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if isBigFile(p) && lookup.pathWorks(p, "") {
+			lookup.log("  使用历史日志路径作 CDN 吞吐参考：%s", truncate(p, 70))
+			return p, nil
+		}
+	}
+	if cached := e.readSpeedCache(); cached != "" && isBigFile(cached) && lookup.pathWorks(cached, "") {
+		lookup.log("  使用已缓存的测速路径：%s", truncate(cached, 70))
+		return cached, nil
 	}
 	if fallback != "" {
 		lookup.log("  日志只找到小型版本文件，不用于吞吐测速：%s", truncate(fallback, 60))
@@ -1252,6 +1261,48 @@ type speedCandidate struct {
 	Source string
 }
 
+// fetchOfficialLauncherBundle 从官方启动器 GetVersion 返回的 rail_setup 仓库清单中实时提取 >=2MB 的最新 .bundle 分片。
+func (e *Engine) fetchOfficialLauncherBundle(lookup *versionLookup) (string, uint64, bool) {
+	ctx := lookup.context()
+	if ctx.Err() != nil {
+		return "", 0, false
+	}
+	info := lookup.officialLauncher()
+	if info == nil || len(info.Repos) == 0 {
+		return "", 0, false
+	}
+	for _, repo := range info.Repos {
+		if ctx.Err() != nil {
+			return "", 0, false
+		}
+		for _, fileURL := range repo.ManifestURLs {
+			if ctx.Err() != nil {
+				return "", 0, false
+			}
+			manifestURL := CloudOrigin + repo.CDNRootPath + fileURL
+			raw, err := lookup.cloudGet(manifestURL, nil, lookup.timeout, railManifestMaxRawBytes+1)
+			if err != nil || len(raw) == 0 || len(raw) > railManifestMaxRawBytes {
+				continue
+			}
+			cands, err := extractRailBundleCandidates(raw, repo.CDNRootPath, uint64(SpeedBytes), 3)
+			if err != nil {
+				continue
+			}
+			for _, cand := range cands {
+				if ctx.Err() != nil {
+					return "", 0, false
+				}
+				if lookup.verifyOnlineChunk(cand.Path, 4*time.Second) {
+					lookup.log("  官方启动器实时分片（版本 %s，%.1f MB）：%s", info.Version, float64(cand.Size)/1048576, truncate(cand.Path, 60))
+					e.writeSpeedMeta(cand.Path, info.Version, "launcher")
+					return cand.Path, cand.Size, true
+				}
+			}
+		}
+	}
+	return "", 0, false
+}
+
 func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 	out := []speedCandidate{}
 	ctx := lookup.context()
@@ -1266,56 +1317,86 @@ func (e *Engine) cloudSpeedCandidates(lookup *versionLookup) []speedCandidate {
 		tried[path] = true
 		out = append(out, speedCandidate{path, source})
 	}
+	appendCatalog := func(path string) {
+		if path == "" || ctx.Err() != nil {
+			return
+		}
+		base := ""
+		if i := strings.LastIndexByte(path, '/'); i >= 0 {
+			base = path[:i]
+		}
+		// 本地补包临时文件对应的分片是当前实际补包，优先作为可靠样本。
+		if hashes, ok := localChunkHashes(); ok {
+			for i, digest := range hashes {
+				if i >= 3 {
+					break
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				cand := base + "/chunk/" + digest + ".pak"
+				if !tried[cand] && lookup.verifyOnlineChunk(cand, 3*time.Second) {
+					add(cand, "ranges")
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// 只有前面没有任何可用候选时，才用本地已有的 catalog.ndb 枚举备用分片。
+		if len(out) == 0 {
+			verified := 0
+			for _, name := range e.catalogPakNames() {
+				if ctx.Err() != nil {
+					return
+				}
+				cand := base + "/chunk/" + name
+				if !tried[cand] && lookup.verifyOnlineChunk(cand, 6*time.Second) {
+					add(cand, "ndb")
+					verified++
+					if verified >= 3 {
+						break
+					}
+				}
+			}
+		}
+		if !tried[path] {
+			add(path, "catalog")
+		}
+	}
+
+	// 1. 本机游戏日志中的当前补包分片（无需额外下载清单）。
 	chunk := e.findCurrentChunkPath(lookup)
 	if ctx.Err() != nil {
 		return out
 	}
 	add(chunk, "local")
-	path, ok := e.fetchOfficialSample(lookup)
-	if !ok || ctx.Err() != nil {
+
+	// 2. 本机日志对应的官方清单与本地 ranges 分片。
+	seen := map[string]bool{}
+	if res := e.verifiedCatalogRoots(lookup, lookup.localPatchRoots(), seen); res != nil {
+		appendCatalog(res.Path)
+	}
+	if ctx.Err() != nil {
 		return out
 	}
-	base := ""
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		base = path[:i]
-	}
-	// 本地补包临时文件对应的分片是当前实际补包，优先作为可靠样本。
-	if hashes, ok := localChunkHashes(); ok {
-		for i, digest := range hashes {
-			if i >= 3 {
-				break
-			}
-			if ctx.Err() != nil {
-				return out
-			}
-			cand := base + "/chunk/" + digest + ".pak"
-			if !tried[cand] && lookup.verifyOnlineChunk(cand, 3*time.Second) {
-				add(cand, "ranges")
-			}
+
+	// 3. 实时官方启动器清单（rail_setup）提取最新版本的 >=2MB .bundle 分片，零滞后且不依赖 EpinelPS。
+	if len(out) == 0 {
+		if bundlePath, _, ok := e.fetchOfficialLauncherBundle(lookup); ok {
+			add(bundlePath, "launcher")
+			return out
 		}
 	}
 	if ctx.Err() != nil {
 		return out
 	}
-	// 只有前面没有任何可用候选时，才用本地已有的 catalog.ndb 枚举备用分片。
+
+	// 4. 上述来源都不可用时，再回退到 EpinelPS 备用目录。
 	if len(out) == 0 {
-		verified := 0
-		for _, name := range e.catalogPakNames() {
-			if ctx.Err() != nil {
-				return out
-			}
-			cand := base + "/chunk/" + name
-			if !tried[cand] && lookup.verifyOnlineChunk(cand, 6*time.Second) {
-				add(cand, "ndb")
-				verified++
-				if verified >= 3 {
-					break
-				}
-			}
+		if res := e.verifiedCatalogRoots(lookup, lookup.epinelPatchRoots(), seen); res != nil {
+			appendCatalog(res.Path)
 		}
-	}
-	if !tried[path] {
-		add(path, "catalog")
 	}
 	return out
 }
@@ -1348,11 +1429,14 @@ func (e *Engine) pickSpeedTargetContext(ctx context.Context, cloudIPs []string, 
 	}
 	report := func(cand speedCandidate, kbps int) {
 		meta := e.readSpeedMeta()
-		isCurrent := cand.Source == "local" || cand.Source == "ranges"
+		isCurrent := cand.Source == "local" || cand.Source == "ranges" || cand.Source == "launcher"
 		lookup.log("  测速路径: cloud.nikke-kr.com  [%s]", truncate(cand.Path, 60))
 		label := ""
 		note := ""
 		switch {
+		case cand.Source == "launcher":
+			label = "官方最新分片"
+			note = fmt.Sprintf("实测 %d KB/s —— 官方启动器最新游戏分片，用它给 cloud 候选排速度", kbps)
 		case isCurrent:
 			label = "当前补包分片"
 			note = fmt.Sprintf("实测 %d KB/s —— 当前实际补包分片，用它给 cloud 候选排速度", kbps)

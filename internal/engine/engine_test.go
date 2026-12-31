@@ -450,29 +450,42 @@ func TestStaleBackupStaticDataSkipsWithoutAborting(t *testing.T) {
 		t.Fatalf("localPatchRoots without logs should be empty, got %+v", roots)
 	}
 
-	staleCfg := `{"TargetVersion":"154.8.6","ResourceBaseURL":"https://cloud.nikke-kr.com/prdenv/154-b81bacd0d4/{Platform}","StaticDataMpk":{"Url":"https://cloud.nikke-kr.com/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack"}}`
-	probed := false
-	lookup, logs := newLookup("155.6.11", []string{"/prdenv/154-b81bacd0d4/StandaloneWindows64/pck/core/154.8.b19/catalog.ndb"}, staleCfg, func(string, string) bool {
-		probed = true
-		return true
+	staleStatic := "/prdenv/154-c1495893d5/staticdata/data/qa-261203-12b/588579/mpk/StaticData.pack"
+	staleCfg := `{"TargetVersion":"154.8.6","ResourceBaseURL":"https://cloud.nikke-kr.com/prdenv/154-b81bacd0d4/{Platform}","StaticDataMpk":{"Url":"https://cloud.nikke-kr.com` + staleStatic + `"}}`
+
+	// 1. 备用 StaticData 版本滞后但文件在 CDN 仍可下载时：不中断检测，且保留作 CDN 吞吐测速参考。
+	lookupDownloadable, logsDownloadable := newLookup("155.6.11", nil, staleCfg, func(p, _ string) bool {
+		return p == staleStatic
 	})
-
-	path, err := e.findCatalogPath(lookup)
+	path, err := e.findCatalogPath(lookupDownloadable)
 	if err != nil {
-		t.Fatalf("stale backup should degrade instead of returning error, got: %v", err)
+		t.Fatalf("downloadable stale backup should not return error, got: %v", err)
 	}
-	if path != "" {
-		t.Fatalf("stale backup path should be skipped, got %q", path)
+	if path != staleStatic {
+		t.Fatalf("downloadable stale backup should be used for CDN throughput reference, got %q", path)
 	}
-	if probed {
-		t.Errorf("stale backup path should be skipped before network probe")
-	}
-	joined := strings.Join(*logs, "\n")
-	if !strings.Contains(joined, "154.8.6") || !strings.Contains(joined, "155.6.11") || !strings.Contains(joined, "已跳过") {
-		t.Errorf("expected version-lag skip log, got: %v", *logs)
+	joined := strings.Join(*logsDownloadable, "\n")
+	if !strings.Contains(joined, "154.8.6") || !strings.Contains(joined, "155.6.11") || !strings.Contains(joined, "仍可下载") {
+		t.Errorf("expected downloadable stale-version log, got: %v", *logsDownloadable)
 	}
 
-	// 同版本的实时 EpinelPS 配置应被接受。
+	// 2. 备用 StaticData 版本滞后且 CDN 已不可下载时：不中断检测，跳过并降级按延迟 + 证书选择。
+	lookupGone, logsGone := newLookup("155.6.11", []string{"/prdenv/154-b81bacd0d4/StandaloneWindows64/pck/core/154.8.b19/catalog.ndb"}, staleCfg, func(string, string) bool {
+		return false
+	})
+	pathGone, err := e.findCatalogPath(lookupGone)
+	if err != nil {
+		t.Fatalf("unavailable stale backup should degrade instead of returning error, got: %v", err)
+	}
+	if pathGone != "" {
+		t.Fatalf("unavailable stale backup should be skipped, got %q", pathGone)
+	}
+	joinedGone := strings.Join(*logsGone, "\n")
+	if !strings.Contains(joinedGone, "154.8.6") || !strings.Contains(joinedGone, "155.6.11") || !strings.Contains(joinedGone, "已跳过") {
+		t.Errorf("expected unavailable stale skip log, got: %v", *logsGone)
+	}
+
+	// 3. 同版本的实时 EpinelPS 配置应优先被接受。
 	freshCfg := `{"TargetVersion":"155.6.11","StaticDataMpk":{"Url":"https://cloud.nikke-kr.com/prdenv/155-abcdef1234/staticdata/data/qa-261231-01/600001/mpk/StaticData.pack"}}`
 	lookupFresh, _ := newLookup("155.6.11", nil, freshCfg, func(p, _ string) bool {
 		return strings.HasPrefix(p, "/prdenv/155-")
