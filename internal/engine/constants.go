@@ -18,8 +18,11 @@ const (
 	SpeedTimeCap         = 6 // 秒
 	SpeedTopPerFamily    = 5
 	SpeedFullTopN        = 4
-	SpeedThreads         = 4
+	SpeedThreads         = 8
 	SpeedThreadBytes     = 512 * 1024
+	SpeedMultiWindowMS   = 2500              // 多线程纯传输采样窗口（毫秒），排除 TCP/TLS 握手耗时
+	SpeedMultiMaxBytes   = 128 * 1024 * 1024 // 单候选多线程测速流量上限（128 MB，千兆宽带约 1 秒即停）
+	SpeedMultiMinBytes   = 64 * 1024         // 多线程有效测速最小接收字节数
 	LatencyTopN          = 6
 	MaxCheckPerFamily    = 8
 	QuickSpeedBytes      = 256 * 1024

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -625,49 +627,206 @@ func downloadKbpsContext(ctx context.Context, ip, domain, path string) (*int, []
 	return best, samples
 }
 
-// downloadMulti 多连接并发测速，只聚合完整 Range 实际收到的字节数。
+var multiContentRangeRe = regexp.MustCompile(`^bytes ([0-9]+)-([0-9]+)/([0-9]+)$`)
+
+// downloadMulti 多连接并发时间窗口测速，排除 TCP/TLS 握手耗时，返回聚合 KB/s 与实际成功传输的线程数。
 func downloadMulti(ip, domain, path string, threads int, bytesEach int64) (*int, int) {
 	return downloadMultiContext(context.Background(), ip, domain, path, threads, bytesEach)
 }
 
-func downloadMultiContext(ctx context.Context, ip, domain, path string, threads int, bytesEach int64) (*int, int) {
+func downloadMultiContext(ctx context.Context, ip, domain, path string, threads int, _ int64) (*int, int) {
 	if path == "" || threads <= 0 || ctx.Err() != nil {
 		return nil, 0
 	}
-	type res struct {
-		n int64
+	tlsCfg := &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12}
+	return downloadMultiAddrContext(
+		ctx,
+		net.JoinHostPort(ip, "443"),
+		domain,
+		path,
+		threads,
+		SpeedMultiWindowMS*time.Millisecond,
+		SpeedMultiMaxBytes,
+		SpeedMultiMinBytes,
+		SpeedBytes,
+		tlsCfg,
+	)
+}
+
+// downloadMultiAddrContext 使用多条并发 Keep-Alive 连接在固定纯传输时间窗口内流式测速：
+//   - 每条线程先完成 TCP + TLS 握手与首个 206 响应头校验，不把握手耗时计入吞吐；
+//   - 首个线程拿到 206 响应头时启动 window 计时，所有线程并行持续读取并在到达 EOF 时复用同一连接继续拉取；
+//   - 窗口结束或累计接收达到 maxTotalBytes 时立即中止，按纯传输耗时计算聚合 KB/s。
+func downloadMultiAddrContext(
+	ctx context.Context,
+	addr, domain, path string,
+	threads int,
+	window time.Duration,
+	maxTotalBytes, minValidBytes, minFileBytes int64,
+	tlsCfg *tls.Config,
+) (*int, int) {
+	if path == "" || threads <= 0 || window <= 0 || ctx.Err() != nil {
+		return nil, 0
 	}
-	results := make([]res, threads)
+	windowCtx, windowCancel := context.WithCancel(ctx)
+	defer windowCancel()
+
+	var (
+		startOnce   sync.Once
+		startMu     sync.Mutex
+		startedAt   time.Time
+		windowTimer *time.Timer
+		totalBytes  atomic.Int64
+		okThreads   atomic.Int32
+	)
+	startWindow := func() {
+		startOnce.Do(func() {
+			startMu.Lock()
+			startedAt = time.Now()
+			windowTimer = time.AfterFunc(window, windowCancel)
+			startMu.Unlock()
+		})
+	}
+	defer func() {
+		startMu.Lock()
+		t := windowTimer
+		startMu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+	}()
+
+	step := minFileBytes / int64(threads)
+	if step < 0 {
+		step = 0
+	}
+
 	var wg sync.WaitGroup
-	t0 := time.Now()
 	for i := 0; i < threads; i++ {
 		wg.Add(1)
-		go func(i int) {
+		go func(idx int) {
 			defer wg.Done()
-			n, _ := downloadRangeContext(ctx, ip, domain, path, bytesEach, int64(i)*bytesEach)
-			results[i] = res{n}
+			if windowCtx.Err() != nil {
+				return
+			}
+			dialer := &net.Dialer{Timeout: 5 * time.Second}
+			raw, err := dialer.DialContext(windowCtx, "tcp", addr)
+			if err != nil {
+				return
+			}
+			conn := tls.Client(raw, tlsCfg.Clone())
+			stop := context.AfterFunc(windowCtx, func() { _ = conn.Close() })
+			defer func() {
+				stop()
+				_ = conn.Close()
+			}()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if err := conn.Handshake(); err != nil {
+				return
+			}
+			if windowCtx.Err() != nil {
+				return
+			}
+			br := bufio.NewReaderSize(conn, 64*1024)
+			buf := make([]byte, 32*1024)
+			counted := false
+			reqStart := int64(idx) * step
+
+			for windowCtx.Err() == nil {
+				_ = conn.SetDeadline(time.Now().Add(window + 4*time.Second))
+				req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nRange: bytes=%d-\r\n"+
+					"User-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
+					path, domain, reqStart)
+				if _, err := conn.Write([]byte(req)); err != nil {
+					return
+				}
+				statusLine, err := readLineLimited(br, 8192)
+				if err != nil {
+					return
+				}
+				parts := strings.Fields(statusLine)
+				if len(parts) < 2 || parts[1] != "206" {
+					return
+				}
+				headers := map[string]string{}
+				for {
+					line, err := readLineLimited(br, 8192)
+					if err != nil {
+						return
+					}
+					if line == "" {
+						break
+					}
+					if j := strings.IndexByte(line, ':'); j > 0 {
+						headers[strings.ToLower(strings.TrimSpace(line[:j]))] = strings.TrimSpace(line[j+1:])
+					}
+				}
+				m := multiContentRangeRe.FindStringSubmatch(strings.ToLower(headers["content-range"]))
+				if m == nil {
+					return
+				}
+				gotStart, e1 := strconv.ParseInt(m[1], 10, 64)
+				gotEnd, e2 := strconv.ParseInt(m[2], 10, 64)
+				gotTotal, e3 := strconv.ParseInt(m[3], 10, 64)
+				cl, e4 := strconv.ParseInt(headers["content-length"], 10, 64)
+				if e1 != nil || e2 != nil || e3 != nil || e4 != nil ||
+					gotStart != reqStart || gotEnd < gotStart || gotTotal < minFileBytes || cl != gotEnd-gotStart+1 {
+					return
+				}
+
+				// 首个有效 206 响应头到达后才开始计纯传输窗口（排除 TCP/TLS 握手耗时）。
+				startWindow()
+
+				var got int64
+				for got < cl {
+					want := int64(len(buf))
+					if cl-got < want {
+						want = cl - got
+					}
+					n, rerr := br.Read(buf[:want])
+					if n > 0 {
+						got += int64(n)
+						if !counted {
+							counted = true
+							okThreads.Add(1)
+						}
+						if maxTotalBytes > 0 && totalBytes.Add(int64(n)) >= maxTotalBytes {
+							windowCancel()
+							return
+						}
+					}
+					if rerr != nil {
+						return
+					}
+				}
+				if strings.EqualFold(headers["connection"], "close") {
+					return
+				}
+				// 在较快宽带上若提前下完整个文件，复用已预热的同一连接从头续拉直到时间窗口结束。
+				reqStart = 0
+			}
 		}(i)
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
 		return nil, 0
 	}
-	elapsed := time.Since(t0).Seconds()
-	if elapsed < 0.001 {
-		elapsed = 0.001
-	}
-	var received int64
-	ok := 0
-	for _, r := range results {
-		if r.n == bytesEach {
-			received += r.n
-			ok++
-		}
-	}
-	if ok == 0 {
+	received := totalBytes.Load()
+	ok := int(okThreads.Load())
+	startMu.Lock()
+	t0 := startedAt
+	startMu.Unlock()
+	if ok == 0 || t0.IsZero() || received < minValidBytes {
 		return nil, 0
 	}
+	elapsed := time.Since(t0).Seconds()
+	if elapsed < 0.05 {
+		elapsed = 0.05
+	}
 	v := int(float64(received) / elapsed / 1024)
+	if v <= 0 {
+		v = 1
+	}
 	return &v, ok
 }
 

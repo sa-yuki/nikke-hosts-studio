@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -255,6 +256,73 @@ func TestReadHTTPRange(t *testing.T) {
 	badLen := "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-1023/4096\r\nContent-Length: 999\r\n\r\n" + string(body)
 	if n, _ := readHTTPRange(&fakeConn{bytes.NewReader([]byte(badLen))}, 0, 1024, 6*time.Second); n != 0 {
 		t.Fatalf("bad content-length should be rejected, got %d", n)
+	}
+}
+
+func TestDownloadMultiAddrWindowAndKeepAlive(t *testing.T) {
+	payload := bytes.Repeat([]byte("A"), 512*1024) // 512 KB 文件，验证 Keep-Alive 续拉能突破单文件体积
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			http.ServeContent(w, r, "sample.bundle", time.Unix(0, 0), bytes.NewReader(payload))
+		case "/delayed":
+			// 模拟 250ms 建连/首字节延迟，验证不计入纯传输吞吐
+			select {
+			case <-time.After(250 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			http.ServeContent(w, r, "sample.bundle", time.Unix(0, 0), bytes.NewReader(payload))
+		case "/no-range":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload)
+		}
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+
+	// 1. 8 线程并发 + Keep-Alive 续拉达到 4 MB 上限提前结束
+	kbps, okThreads := downloadMultiAddrContext(
+		context.Background(),
+		u.Host,
+		"cloud.nikke-kr.com",
+		"/ok",
+		8,
+		2*time.Second,
+		4*1024*1024,
+		64*1024,
+		256*1024,
+		tlsCfg,
+	)
+	if kbps == nil || *kbps < 1024 || okThreads < 4 {
+		t.Fatalf("multi download /ok failed: kbps=%v okThreads=%d", kbps, okThreads)
+	}
+
+	// 2. 250ms 握手/首字节延迟不稀释纯传输吞吐：2 MB 在本地极短时间传完，速率应远高于 2048/0.3 ≈ 6800 KB/s
+	kbpsDelayed, okDelayed := downloadMultiAddrContext(
+		context.Background(),
+		u.Host,
+		"cloud.nikke-kr.com",
+		"/delayed",
+		4,
+		2*time.Second,
+		2*1024*1024,
+		64*1024,
+		256*1024,
+		tlsCfg,
+	)
+	if kbpsDelayed == nil || okDelayed == 0 || *kbpsDelayed < 8000 {
+		t.Fatalf("handshake/header delay should be excluded from throughput: kbps=%v ok=%d", kbpsDelayed, okDelayed)
+	}
+
+	// 3. 非 206 响应必须拒绝
+	if k, ok := downloadMultiAddrContext(context.Background(), u.Host, "cloud.nikke-kr.com", "/no-range", 4, 500*time.Millisecond, 1024*1024, 64*1024, 256*1024, tlsCfg); k != nil || ok != 0 {
+		t.Fatalf("200 response should be rejected, got kbps=%v ok=%d", k, ok)
 	}
 }
 

@@ -735,7 +735,7 @@ func catalogHeaderWithClient(ctx context.Context, client *http.Client, url strin
 			}
 		}
 		_ = resp.Body.Close()
-		if !ok || int64(len(header)) != size || total < uint64(SpeedBytes) || total < uint64(SpeedThreads*SpeedThreadBytes) {
+		if !ok || int64(len(header)) != size || total < uint64(SpeedBytes) {
 			return nil, 0, false
 		}
 		if validCatalogHeader(header, total) {
@@ -1156,7 +1156,7 @@ func verifyOnlineChunkWithClient(ctx context.Context, client *http.Client, url s
 		return false
 	}
 	total, err := strconv.ParseUint(span[1], 10, 64)
-	if err != nil || total < uint64(SpeedBytes) || total < uint64(SpeedThreads*SpeedThreadBytes) {
+	if err != nil || total < uint64(SpeedBytes) {
 		return false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
